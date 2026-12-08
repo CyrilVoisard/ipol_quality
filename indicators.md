@@ -7,7 +7,8 @@ default values of the parameters are those of `package/params.py`.
 
 The test is a standing period, a 10 m straight walk, a U-turn, a 10 m walk back and a standing
 period. The protocols ask for 2 to 6 s of standing before the walk and 1 to 3 s after it; the
-score asks for 2 s before and 2 s after. Sensors: head HE (optional), lower back LB, left foot LF,
+score asks for 4 s before and 2 s after, the standing period before the walk weighing more (see
+still_time). Sensors: head HE (optional), lower back LB, left foot LF,
 right foot RF; set $\mathcal{S}$, feet $\mathcal{F}=\{LF,RF\}$. For a sensor $s$ and a sample $i$:
 acceleration $\mathbf{a}_s(i)$ (m/s², gravity included), angular velocity $\boldsymbol{\omega}_s(i)$
 (rad/s), packet counter $c_s(i)$; frequency $F$; $g=9.81$ m/s².
@@ -38,23 +39,25 @@ quietest second of sensor $s$ in a span is the window of 1 s of this span with t
 $\big(\sum_k\sigma(\omega_{s,k})^2\big)^{1/2}$ (the whole span when it lasts less than 1 s). It does
 not depend on the offset of the gyroscope.
 
-**Standing periods** (`stillness.py`), found from $\mathcal{S}_0=\{LB,LF,RF\}$ (the head may move).
-For each $s\in\mathcal{S}_0$, the offset $\mathbf{b}_s$ of the gyroscope and the norm $g_s$ of the
+**Standing periods** (`stillness.py`), found from the feet, $\mathcal{S}_0=\{LF,RF\}$ (the trunk and
+the head may sway while the subject stands). For each $s\in\mathcal{S}_0$, the offset $\mathbf{b}_s$ of the gyroscope and the norm $g_s$ of the
 acceleration at rest are estimated on its quietest second of the whole recording, and
 
 $$\zeta(i)=\max_{s\in\mathcal{S}_0}\max\left(\frac{\lVert\boldsymbol\omega_s(i)-\mathbf{b}_s\rVert}{\tau_s^\omega},\
 \frac{\big|\lVert\mathbf{a}_s(i)\rVert-g_s\big|}{\tau_s^a}\right),$$
 
-each threshold being $\rho=0.1$ times the root mean square of the same quantity on the central
+each threshold being $\rho=0.2$ times the root mean square of the same quantity on the central
 third of the recording (mostly walking), with lower bounds 0.05 rad/s and 0.1 m/s². $\zeta(i)<1$
-when all the sensors are at rest. The labels $e_i\in\{\text{rest},\text{move}\}$ minimise
+when both feet are at rest. The labels $e_i\in\{\text{rest},\text{move}\}$ minimise
 
 $$\sum_i c\big(e_i,\zeta(i)\big)+\beta\,\big|\{i: e_{i+1}\neq e_i\}\big|,\qquad
 c(\text{rest},\zeta)=\max(\zeta-1,0),\quad c(\text{move},\zeta)=\max(1-\zeta,0),$$
 
-with $\beta=0.1F$, solved exactly by dynamic programming (Viterbi algorithm). A standing period
-costs two changes of state, so it must last at least 0.2 s to be detected; a short peak of $\zeta$
-does not interrupt it and a short dip during the walk is not taken as rest.
+with $\beta=0.2F$, solved exactly by dynamic programming (Viterbi algorithm). A standing period
+costs two changes of state, so it must last at least 0.4 s to be detected (0.2 s at an end of the
+recording); a short peak of $\zeta$ does not interrupt it and a short dip during the walk is not
+taken as rest. $\rho$ and $\beta$ were calibrated on the standing durations given by an expert for
+400 trials of the public data set (weighted kappa 0.95 before the walk and 0.89 after it).
 
 The walk $A=[i_0,i_1)$ is the longest movement period, once the rest periods shorter than 1 s are
 merged into it (pauses during the walk). The standing period before the walk $R_b=[b_0,b_1)$ is the
@@ -157,9 +160,11 @@ orient_rest is not assessed without a usable standing period.
 | indicator | deviation $\delta$ | scale | $\delta_{100}$ | $\delta_{50}$ |
 |---|---|---|---|---|
 | n_uturns | $\lvert n_u-1\rvert$: 100 for one U-turn, 75 for two, 50 for three, 0 for none or more than three | table | – | – |
-| still_time | $1-(s_b+s_a)/(T_b+T_a)$, $s_b=\min(t_b,T_b)$, $s_a=\min(t_a,T_a)$, $T_b=T_a=2$ s | linear | 0 | 0.5 |
+| still_time | $\max\big(1-s_b/T_b,\ (1-s_a/T_a)/4\big)$, $s_b=\min(t_b,T_b)$, $s_a=\min(t_a,T_a)$, $T_b=4$ s, $T_a=2$ s | linear | 0 | 0.5 |
 
-A recording that ends while the sensors still move ($t_a=0$) has $\delta\ge0.5$: critical.
+Hence $Q=\min(100\,s_b/T_b,\ 75+25\,s_a/T_a)$. The standing period before the walk gives the rest
+values: below 2 s the quality is critical. The one after the walk only shows that the walk ended and
+weighs a quarter: a recording that ends while the feet still move ($t_a=0$) is at most acceptable (75).
 
 ### U-turn detection — is the segmentation consistent? (trial)
 

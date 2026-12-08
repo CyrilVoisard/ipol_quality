@@ -5,11 +5,12 @@
 Each sample is labelled as rest or movement, without any sliding window, so that the
 boundaries of the standing periods are exact:
 
-1. for each sensor of S0 (lower back and feet), the offset b_s of the gyroscope and the norm g_s
-   of the acceleration at rest are estimated on its quietest second of the whole recording;
+1. for each sensor of S0 (the two feet: the trunk and the head may sway while the subject stands),
+   the offset b_s of the gyroscope and the norm g_s of the acceleration at rest are estimated on
+   its quietest second of the whole recording;
 2. zeta(i) is the largest deviation from these references over the sensors, each deviation
    divided by its threshold (a fraction rho of its level on the central third of the recording):
-   zeta(i) < 1 when all the sensors are at rest;
+   zeta(i) < 1 when both feet are at rest;
 3. the labels rest / move minimise the costs max(zeta - 1, 0) at rest and max(1 - zeta, 0) in
    movement, plus beta for each change of state (exact solution by dynamic programming);
 4. the walk is the longest movement period, once the pauses shorter than 1 s are merged into it;
@@ -105,7 +106,7 @@ def zeta(aligned, settings):
     centre = slice(n // 3, 2 * n // 3)
     length = int(round(settings["rest_sub"] * aligned.freq))
     ratios, thresholds = [], {}
-    for s in settings["still_sensors"]:
+    for s in settings["standing_sensors"]:
         q = slice(*quietest(gyr_activity(aligned, s, settings["still_win"]), length))
         b = np.mean(aligned.gyr[s][q], axis=0)                         # offset of the gyroscope
         g = np.mean(np.linalg.norm(aligned.acc[s][q], axis=1))          # norm of the acceleration

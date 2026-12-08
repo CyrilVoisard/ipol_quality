@@ -33,7 +33,7 @@ DELTA50 = {
     "walk_plane_gyr": 0.9,      # [-] 1 - share of the angular velocity energy of the feet along Y
     "orient_stability": 15.0,   # [deg] change of tilt between the standing periods
     # --- protocol (trial) -------------------------------------------------------------------------
-    "still_time": 0.5,          # [-] missing share of the standing time
+    "still_time": 0.5,          # [-] missing share of the standing time before, or 1/4 of the share after
     # --- U-turn (trial) ---------------------------------------------------------------------------
     "uturn_amplitude": 45.0,    # [deg] | 180 - turn of the trunk |
     "head_trunk": 0.3,          # [-] 1 - ratio of the head and trunk turns
@@ -65,20 +65,27 @@ SETTINGS = {
     "foot_gyr_axis": "Y",
     # missing: the half-quality share of lost samples brings the effective sampling rate down to this
     "min_freq": 40.0,           # [Hz]
-    # standing periods (stillness.py). The head may move while standing: it is left out of their
-    # detection, of the indicators of movement and offset at rest and of the orientation group
+    # the head may move while the subject stands: it is left out of the indicators of movement and
+    # offset at rest and of the orientation group
     "still_sensors": ("LB", "LF", "RF"),
+    # standing periods (stillness.py): found from the feet, since the trunk and the head may sway
+    # while the subject stands. rho and beta were calibrated on the standing durations given by the
+    # expert for 400 trials of the public data set (local/calibrate_standing.py)
+    "standing_sensors": ("LF", "RF"),
     "still_win": 0.5,           # [s] window of the moving standard deviation (quietest second)
     "rest_sub": 1.0,            # [s] length of the quietest second
-    "still_rel": 0.10,          # rho: each threshold of zeta is this fraction of the walking level
+    "still_rel": 0.2,           # rho: each threshold of zeta is this fraction of the walking level
     "still_floor_gyr": 0.05,    # [rad/s] lower bound of the angular velocity thresholds
     "still_floor_acc": 0.10,    # [m/s^2] lower bound of the acceleration thresholds
-    "still_penalty": 0.1,       # [s] beta / F: cost of a change of state of the labels
+    "still_penalty": 0.2,       # [s] beta / F: cost of a change of state of the labels
     "still_merge_gap": 1.0,     # [s] rest periods shorter than this inside the walk are pauses
     "still_min_duration": 0.3,  # [s] a standing period is usable for the rest values from this duration
-    # protocol: standing time expected by the score before and after the walk (s)
+    # protocol: standing time expected by the score before and after the walk (s). The standing
+    # period before the walk gives the rest values; the one after only shows that the walk ended, and
+    # weighs a quarter: without it the quality is at most 75
     "still_before_target": 2.0,
     "still_after_target": 2.0,
+    "still_after_weight": 0.25,
     # quality of the number of U-turns (0 beyond 3)
     "n_uturns_quality": {0: 0.0, 1: 100.0, 2: 75.0, 3: 50.0},
     # quality of the share of the straight walks with both feet in the air: 100 at 0, then

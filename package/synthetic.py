@@ -47,17 +47,22 @@ def simulate(freq=100, t_before=4.0, t_walk=8.0, t_turn=2.0, t_after=2.0, stride
     signals, events = {}, []
     # --- feet ------------------------------------------------------------------------------
     swing = 0.4 * stride
+    # steps until the end of the walk; when the recording stops during the walk (t_after = 0), the
+    # feet step until its last sample and the last swings are cut (and not in the gait events)
+    last_start = t_before + 2 * t_walk + t_turn - (swing if t_after > 0 else 0.0)
     for k, s in enumerate(("LF", "RF")):
         gyr = np.zeros((n, 3))
-        starts = np.arange(t_before + 0.2 + k * stride / 2, t_before + 2 * t_walk + t_turn - swing, stride)
+        starts = np.arange(t_before + 0.2 + k * stride / 2, last_start, stride)
         for t0 in starts:
             i0, i1 = int(round(t0 * freq)), int(round((t0 + swing) * freq))
-            v = np.linspace(0, 1, i1 - i0)
+            v = np.linspace(0, 1, i1 - i0)[:max(0, min(i1, n) - i0)]
+            i1 = i0 + len(v)
             # sagittal rotation of the swing, zero mean: the foot is flat again at heel strike
             gyr[i0:i1, 1] += 5.0 * (np.sin(np.pi * v) - (4 / np.pi) * np.sin(2 * np.pi * v) ** 2)
             gyr[i0:i1, 0] += 0.6 * np.sin(2 * np.pi * v)
             gyr[i0:i1, 2] += 0.4 * np.sin(np.pi * v)
-            events.append((k, i0, i1))
+            if i1 < n:
+                events.append((k, i0, i1))
         pitch = np.cumsum(gyr[:, 1]) * dt
         g = np.array(_unit(_REST_GRAVITY[s]))
         acc = np.array([_rot_y(-p) @ g for p in pitch])

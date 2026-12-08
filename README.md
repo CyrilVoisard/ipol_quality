@@ -15,7 +15,7 @@ In the spirit of the signal quality indices of the electrocardiogram, the code t
 recording can be trusted before any gait parameter is computed from it.
 
 The standing periods and the walk are first found sample by sample (a penalized change point
-detection on the deviation of the sensors from their values at rest), which gives the exact time
+detection on the deviation of the feet from their values at rest), which gives the exact time
 spent standing still before and after the walk. The placement of each sensor is then detected: a
 sensor strapped in another way (turned in its own plane by 90, 180 or 270 degrees for the head and
 the lower back, by 180 degrees for the feet) is reported, its axes are brought back to the classic
@@ -144,8 +144,8 @@ Scientific Data, 2025), with the segmentation given by the two IPOL demos:
 |---|---|---|
 | `1_healthy_good` | HS_58_2, healthy subject (XSens) | 87, good |
 | `2_patient_good` | PD_20_1, Parkinson's disease (TechnoConcept) | 90, good |
-| `3_healthy_acceptable` | HS_43_5, healthy subject (XSens) | 50, critical: no standing period after the walk (protocol 50), head turning less than the trunk (U-turn 72) |
-| `4_healthy_critical` | HS_48_4, healthy subject (TechnoConcept) | 20, critical: 0.8 s of standing before the walk and none after (protocol 20); gait events normal |
+| `3_healthy_acceptable` | HS_43_5, healthy subject (XSens) | 72, acceptable: head turning less than the trunk (U-turn 72), no standing period after the walk (protocol 75) |
+| `4_healthy_critical` | HS_48_4, healthy subject (TechnoConcept) | 28, critical: 1.1 s of standing before the walk and none after (protocol 28); gait events normal |
 
 The notebook `example_datasets/step_by_step.ipynb` follows the article on the first example: the
 preprocessing with its figures, then the computation of every indicator and of the scores.
