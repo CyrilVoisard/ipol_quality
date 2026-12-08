@@ -1,6 +1,8 @@
 # Copyright (C) 2026 Cyril Voisard
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
+"""Gait events detection: are the gait events consistent? (article, Section 4.6)"""
+
 import numpy as np
 
 from .base import impossible, make
@@ -9,11 +11,12 @@ GROUP = "segmentation"
 
 
 def alternation(gait_events):
-    """Percentage of right/left alternation of the heel strikes (None if fewer than 2 events)."""
+    """eta: proportion of foot changes between consecutive initial contacts (heel strikes),
+    0 with fewer than two initial contacts (missing events)."""
     feet = gait_events.sort_values(["HS", "TO"])["Foot"].to_numpy(dtype=int)
     if len(feet) < 2:
-        return None
-    return 100.0 * np.sum(np.abs(np.diff(feet))) / (len(feet) - 1)
+        return 0.0
+    return float(np.sum(np.abs(np.diff(feet))) / (len(feet) - 1))
 
 
 def legs(segmentation):
@@ -47,32 +50,33 @@ def compute(segmentation, params):
     events = segmentation.gait_events
     if events is None:
         reason = "no gait events ({})".format(segmentation.gait_events_error)
-        return [impossible("alternation", GROUP, None, "%", reason), impossible("flight", GROUP, None, "%", reason)]
+        return [impossible("alternation", GROUP, None, "-", reason), impossible("flight", GROUP, None, "-", reason)]
     out = []
+
+    # alternation: mean of 1 - eta over the two straight walks
     deltas, notes = [], []
     for name, part in legs(segmentation).items():
-        alpha = alternation(part)
-        # a straight walk of 10 m has several steps: fewer than 2 events there means missing events
-        deltas.append(100.0 if alpha is None else 100.0 - alpha)
-        notes.append("{}: {} events{}".format(name, len(part), "" if alpha is None else ", {:.0f} % alternation".format(alpha)))
+        eta = alternation(part)
+        deltas.append(1.0 - eta)
+        notes.append("{}: {} events, {:.0f} % of foot changes".format(name, len(part), 100 * eta))
     delta = float(np.mean(deltas))
-    out.append(make("alternation", GROUP, None, 100.0 - delta, "%", delta, params,
+    out.append(make("alternation", GROUP, None, 1.0 - delta, "-", delta, params,
                     note="; ".join(notes) + ("" if segmentation.uturn is not None else " (U-turn not segmented)")))
 
-    # both feet in the air: never in a walk; any time costs 25 points, beyond the second threshold 50
+    # flight: share of the straight walks with both feet in the air, quality from a table
     in_air = length = 0
     for part in legs(segmentation).values():
         if len(part) >= 2:
             n, total = flight(part)
             in_air, length = in_air + n, length + total
     if length == 0:
-        out.append(impossible("flight", GROUP, None, "%", "fewer than 2 gait events on each straight walk"))
+        out.append(impossible("flight", GROUP, None, "-", "fewer than 2 gait events on each straight walk"))
         return out
-    share = 100.0 * in_air / length
+    share = in_air / length
     q = 100.0
     for threshold, quality_above in params["settings"]["flight_quality"]:
         if share > threshold:
             q = quality_above
-    out.append(make("flight", GROUP, None, share, "%", share, params, q=q,
-                    note="{:.1f} % of the straight walks ({} samples) with both feet in the air".format(share, in_air)))
+    out.append(make("flight", GROUP, None, share, "-", share, params, q=q,
+                    note="{:.1f} % of the straight walks ({} samples) with both feet in the air".format(100 * share, in_air)))
     return out

@@ -46,8 +46,8 @@ def assess(raw_trial, segmentation=None, params=None):
     Arguments:
         raw_trial {RawTrial} -- output of :func:`gait_sqi.io.load_trial` or ``load_files``
         segmentation -- segmentation file (path or dictionary), "metadata" (gait events of the
-            public data sets, no U-turn model), a :class:`Segmentation`, or None (no segmentation:
-            the U-turn and segmentation groups are 0)
+            public data sets, no U-turn), a :class:`Segmentation`, or None (no segmentation: the
+            U-turn and gait-event indicators are not computable and left out of the scores)
         params {dict} -- see :func:`params.default_params`
 
     Returns
@@ -65,7 +65,7 @@ def assess(raw_trial, segmentation=None, params=None):
     else:
         try:
             seg = read_segmentation(segmentation, aligned)
-        except (OSError, ValueError) as error:     # unreadable file: scored, with the reason
+        except (OSError, ValueError) as error:     # unreadable file: reported, with the reason
             reason = "unreadable segmentation file ({})".format(error)
             seg = Segmentation(uturn_error=reason, gait_events_error=reason)
     stillness = detect_stillness(aligned, params["settings"])     # norms: independent of the frames

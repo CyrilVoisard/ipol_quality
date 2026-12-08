@@ -1,30 +1,46 @@
 # Copyright (C) 2026 Cyril Voisard
 # SPDX-License-Identifier: AGPL-3.0-or-later
+"""Raw data: was all of the data received? (article, Section 4.1)"""
 
 from ..params import SENSORS
 from .base import absent, make
 
 GROUP = "raw"
+NAMES = (("missing", "-"), ("max_gap", "s"), ("disconnection", "s"))
+
+
+def missing_delta50(freq, params):
+    """Half-quality share of lost samples, 1 - 40/F: the share that brings the effective sampling
+    rate down to 40 Hz (a value of params["delta50"]["missing"] replaces it)."""
+    given = params["delta50"].get("missing")
+    return given if given is not None else 1.0 - params["settings"]["min_freq"] / freq
 
 
 def compute(aligned, params):
     out = []
-    g_first, g_last = aligned.global_span
-    g_span = g_last - g_first + 1
+    freq = aligned.freq
+    g_first, g_last = aligned.global_span            # span of all the sensors together
+    n_all = g_last - g_first + 1
+    d50 = missing_delta50(freq, params)
     for s in SENSORS:
         if s not in aligned.stats:
-            out += [absent(name, GROUP, s, unit) for name, unit in (("missing", "%"), ("max_gap", "s"),
-                                                                      ("disconnection", "%"))]
+            out += [absent(name, GROUP, s, unit) for name, unit in NAMES]
             continue
         st = aligned.stats[s]
-        missing = 100.0 * st.n_missing / st.span
-        gap = st.longest_gap / aligned.freq
-        disconnection = 100.0 * (g_span - st.span) / g_span
-        out.append(make("missing", GROUP, s, missing, "%", missing, params,
-                        note=_missing_note(st, len(aligned.beyond_full_scale.get(s, ())))))
-        out.append(make("max_gap", GROUP, s, gap, "s", gap, params, note=_gap_note(st, g_first, aligned.freq)))
-        out.append(make("disconnection", GROUP, s, disconnection, "%", disconnection, params,
-                        note=_span_note(st, g_first, g_last, aligned.freq)))
+        missing = st.n_missing / st.span                 # m_s / N_s
+        gap = st.longest_gap / freq                      # L_s / F
+        disconnection = (n_all - st.span) / freq         # (N_all - N_s) / F
+        note = _missing_note(st, len(aligned.beyond_full_scale.get(s, ())))
+        if d50 > 0:
+            out.append(make("missing", GROUP, s, missing, "-", missing, params, note=note, delta50=d50))
+        else:
+            # acquisition at 40 Hz or less: any lost sample brings the rate below 40 Hz
+            note = (note + "; " if note else "") + "acquisition frequency of {:g} Hz".format(freq)
+            out.append(make("missing", GROUP, s, missing, "-", missing, params, note=note,
+                            q=100.0 if st.n_missing == 0 else 0.0))
+        out.append(make("max_gap", GROUP, s, gap, "s", gap, params, note=_gap_note(st, g_first, freq)))
+        out.append(make("disconnection", GROUP, s, disconnection, "s", disconnection, params,
+                        note=_span_note(st, g_first, g_last, freq)))
     return out
 
 

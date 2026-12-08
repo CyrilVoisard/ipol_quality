@@ -1,5 +1,15 @@
 # Copyright (C) 2026 Cyril Voisard
 # SPDX-License-Identifier: AGPL-3.0-or-later
+"""Segmentation file (article, Section 2.2): the U-turn and the gait events are not recomputed.
+
+The score reads, in one JSON object with the keys "uturn" and "gait_events":
+    uturn:        "UturnBoundaries" [u0, u1] (samples of the lower-back file),
+                  "Indicators": {"UTurns": number of U-turns, "R2": R^2 of the turning model} (optional)
+    gait_events:  "LeftFootEvents", "RightFootEvents": [[toe-off, heel strike], ...] (samples of
+                  each foot file)
+as given by the IPOL U-turn and gait-event demos. The other keys are ignored, so that any
+segmentation written in this format can be used.
+"""
 
 import json
 from dataclasses import dataclass
@@ -11,27 +21,16 @@ from scipy.signal import butter, filtfilt
 
 from .io import events_table
 
-#: Pre-processing of the angular velocity, as in the IPOL U-turn code (Butterworth, order, Hz)
+#: Low-pass filter of the angular velocity, as in the IPOL U-turn code (Butterworth, order, Hz)
 FILTER_ORDER, FILTER_FC = 8, 14.0
 
 
 @dataclass
 class UTurn:
-    """U-turn model M(i) = a E((i - b) / c) + C i on the common time base (indices in samples)."""
-    start: int
-    end: int
-    amplitude: float          # |a| (deg)
-    r2: float                 # coefficient of determination of the fit
-    n_uturns: int             # number of U-turns counted (1 expected)
-    a: float
-    b: float
-    c: float
-    C: float                  # residual drift (deg per sample)
-    fit_window: tuple
-    drift_dps: float = 0.0    # drift removed before the fit (deg/s)
-    q_low: float = 0.15       # quantiles of the centring of the heading
-    q_high: float = 0.85
-    index_shift: int = 0      # common grid index - index in the lower-back file
+    start: int                       # u0, on the common time grid
+    end: int                         # u1
+    n_uturns: Optional[int] = None   # number of U-turns counted (1 expected)
+    r2: Optional[float] = None       # R^2 of the turning model, when the segmentation has one
 
 
 @dataclass
@@ -43,28 +42,17 @@ class Segmentation:
     source: str = ""
 
 
-# ---------------------------------------------------------------------------------------
-# Reading
-# ---------------------------------------------------------------------------------------
-
-def _uturn_from_ipol(d, aligned):
-    """UTurn from the content of the uturn.json file of the IPOL U-turn demo."""
-    m = d["ModelParameters"]
-    to_grid = lambda i: aligned.to_grid("LB", i)
-    shift = to_grid(0)                      # b is a (real) sample index of the LB file
-    params = d.get("Parameters", {})
-    return UTurn(start=to_grid(d["UturnBoundaries"][0]), end=to_grid(d["UturnBoundaries"][1]),
-                 amplitude=float(d["UturnAmplitude_deg"]), r2=float(d["Indicators"]["R2"]),
-                 n_uturns=int(d["Indicators"]["UTurns"]), a=float(m["a_deg"]), b=float(m["b_sample"]) + shift,
-                 c=float(m["c_samples"]), C=float(m["C_deg_per_sample"]),
-                 fit_window=tuple(to_grid(i) for i in d["FitWindow"]),
-                 drift_dps=float(d["Indicators"].get("Drift_dps", 0.0)),
-                 q_low=float(params.get("Q_LOW", 0.15)), q_high=float(params.get("Q_HIGH", 0.85)),
-                 index_shift=shift)
+def _uturn(d, aligned):
+    """U-turn from the "uturn" part of the segmentation file."""
+    u0, u1 = d["UturnBoundaries"][:2]
+    ind = d.get("Indicators") or {}
+    n, r2 = ind.get("UTurns"), ind.get("R2")
+    return UTurn(start=aligned.to_grid("LB", u0), end=aligned.to_grid("LB", u1),
+                 n_uturns=None if n is None else int(n), r2=None if r2 is None else float(r2))
 
 
-def _events_from_ipol(d, aligned):
-    """Gait events (common grid) from the content of the gait_events.json of the MP-DTW demo."""
+def _gait_events(d, aligned):
+    """Gait events on the common time grid from the "gait_events" part of the segmentation file."""
     table = events_table(d.get("LeftFootEvents"), d.get("RightFootEvents"))
     if table is None:
         return None
@@ -82,9 +70,9 @@ def read_segmentation(source, aligned):
     else:
         with open(source, "r") as file_id:
             d, name = json.load(file_id), str(source)
-    seg = Segmentation(source=name)
     if not isinstance(d, dict):
         raise ValueError("the segmentation file must contain a JSON object")
+    seg = Segmentation(source=name)
     # the result file of one of the two IPOL demos may also be given alone
     if "UturnBoundaries" in d:
         d = {"uturn": d, "gait_events_error": "only the U-turn result was given (no gait events)"}
@@ -93,7 +81,7 @@ def read_segmentation(source, aligned):
 
     if d.get("uturn"):
         try:
-            seg.uturn = _uturn_from_ipol(d["uturn"], aligned)
+            seg.uturn = _uturn(d["uturn"], aligned)
         except (KeyError, TypeError, ValueError, IndexError) as error:
             seg.uturn_error = "unreadable U-turn result ({}: {})".format(type(error).__name__, error)
     else:
@@ -101,7 +89,7 @@ def read_segmentation(source, aligned):
 
     if d.get("gait_events"):
         try:
-            seg.gait_events = _events_from_ipol(d["gait_events"], aligned)
+            seg.gait_events = _gait_events(d["gait_events"], aligned)
             if seg.gait_events is None:
                 seg.gait_events_error = "no gait events in the segmentation file"
         except (KeyError, TypeError, ValueError) as error:
@@ -112,19 +100,15 @@ def read_segmentation(source, aligned):
 
 
 def from_metadata(aligned):
-    """Gait events published in the metadata of the public data sets (no U-turn model)."""
+    """Gait events published in the metadata of the public data sets (no U-turn)."""
     meta = aligned.meta
-    seg = Segmentation(source="metadata", uturn_error="no U-turn model in the metadata")
+    seg = Segmentation(source="metadata", uturn_error="no U-turn in the metadata")
     if meta is None or meta.gait_events is None:
         seg.gait_events_error = "no gait events in the metadata"
     else:
         seg.gait_events = meta.gait_events.copy()
     return seg
 
-
-# ---------------------------------------------------------------------------------------
-# Headings
-# ---------------------------------------------------------------------------------------
 
 def low_pass(x, freq, order=FILTER_ORDER, fc=FILTER_FC):
     """Zero-phase Butterworth low-pass filter along the first axis."""
@@ -133,40 +117,3 @@ def low_pass(x, freq, order=FILTER_ORDER, fc=FILTER_FC):
         return x
     b, a = butter(order, fc / (freq / 2.0), btype="low")
     return filtfilt(b, a, x, axis=0)
-
-
-def vertical_yaw_rate(aligned, sensor, rest=None):
-    """Angular velocity about the vertical (deg/s): projection of the angular velocity on the
-    direction of the gravity measured at rest (mean acceleration of ``rest``, a slice). This
-    does not depend on how the sensor is mounted."""
-    acc, gyr = aligned.acc[sensor], aligned.gyr[sensor]
-    g = np.mean(acc[rest if rest is not None else slice(0, int(aligned.freq))], axis=0)
-    return np.degrees(low_pass(gyr, aligned.freq) @ (g / np.linalg.norm(g)))
-
-
-def lb_heading(aligned, uturn, axis=None):
-    """Heading of the lower back as fitted by the U-turn code (for the figures).
-
-    Integrated angular velocity about X (filtered, deg), corrected for the removed drift,
-    centred between its two levels on the fit window and oriented so that it increases.
-    ``axis``: X of the corrected file, on which the U-turn is computed (default: X of the sensor).
-
-    Returns
-    -------
-    theta {array}, model on the fit window {array}
-    """
-    gyr = aligned.gyr["LB"][:, 0] if axis is None else aligned.gyr["LB"] @ np.asarray(axis, float)
-    yaw = np.degrees(low_pass(gyr, aligned.freq))
-    i = np.arange(aligned.n)
-    theta = np.cumsum(yaw) / aligned.freq
-    theta = theta - theta[0] - uturn.drift_dps / aligned.freq * i
-    w0, w1 = max(uturn.fit_window[0], 0), min(uturn.fit_window[1], aligned.n)
-    ref = theta[w0:w1]
-    theta = theta - (np.quantile(ref, uturn.q_low) + np.quantile(ref, uturn.q_high)) / 2.0
-    b = int(np.clip(round(uturn.b), w0 + 1, w1 - 1))
-    if np.mean(theta[b:w1]) < np.mean(theta[w0:b]):
-        theta = -theta
-    x = np.arange(w0, w1, dtype=float)
-    u = (x - uturn.b) / uturn.c
-    step = np.where(u <= -0.5, -0.5, np.where(u >= 0.5, 0.5, 0.5 * np.sin(np.pi * u)))
-    return theta, uturn.a * step + uturn.C * (x - uturn.index_shift)

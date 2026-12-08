@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Cyril Voisard
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Detection and correction of the placement of the sensors (indicators.md, section 4).
+# Detection and correction of the placement of the sensors (article, Section 2.3).
 
 from dataclasses import dataclass
 
@@ -32,6 +32,9 @@ def tilt_rotation(g):
     return np.eye(3) + vx + vx @ vx * ((1.0 - c) / s ** 2)
 
 
+NO_REST = "no usable standing period"
+
+
 @dataclass
 class Placement:
     sensor: str
@@ -39,7 +42,7 @@ class Placement:
     R: np.ndarray            # a_classic = R @ a_raw
     in_plane: float          # share of the gravity in the XY plane of the sensor (0..1)
     margin: float            # angular distance of the gravity to the nearest decision boundary (deg)
-    decided_by: str          # "gravity at rest", or "no standing period" (not checked: classic assumed)
+    decided_by: str          # "gravity at rest", or NO_REST (not checked: classic frame assumed)
     # alignment on the vertical, written in the corrected file only (settings["tilt_sensors"])
     R_tilt: np.ndarray = None        # a_corrected = R_tilt @ R @ a_raw (None: no alignment)
     tilt_rest: float = None          # tilt at rest (deg, classic frame), None without standing period
@@ -71,13 +74,13 @@ class Placement:
 
     @property
     def checked(self):
-        """False without standing period: nothing is corrected, the classic frame is assumed."""
-        return self.decided_by != "no standing period"
+        """False without usable standing period: nothing is corrected, the classic frame is assumed."""
+        return self.decided_by != NO_REST
 
     def describe(self, lang="fr"):
         if not self.checked:
-            return ("position non vérifiée (pas de période debout) : classique supposée" if lang == "fr" else
-                    "placement not checked (no standing period): classic assumed")
+            return ("position non vérifiée (pas de période debout exploitable) : classique supposée" if lang == "fr"
+                    else "placement not checked (no usable standing period): classic assumed")
         if self.classic:
             return "position classique" if lang == "fr" else "classic placement"
         angle = {90: "+90°", 180: "180°", 270: "−90°"}[self.rotation]
@@ -97,22 +100,22 @@ class Placement:
 def detect(aligned, stillness, settings):
     """Placement of every sensor provided (dictionary sensor -> Placement).
 
-    Everything is decided at rest, from the gravity over the quietest second of the standing period
-    (before the walk, else after): the walk of a patient cannot serve as a reference. The rotation
-    of a sensor in its plane is the allowed rotation (settings["placement_rotations"]) whose
-    direction of the gravity is the nearest to the gravity at rest: a sensor turned by theta has its
-    gravity at -theta in its XY plane (classic: on +X). Without standing period nothing is
-    corrected: the classic frames are assumed, and still_time scores the missing standing."""
-    from .indicators.sensor import rest_window
+    Everything is decided at rest, from the gravity over the quietest second W_s of the standing
+    period: the walk of a patient cannot serve as a reference. The rotation of a sensor in its plane
+    is the allowed rotation (settings["placement_rotations"]) whose direction of the gravity is the
+    nearest to the gravity at rest: a sensor turned by theta measures the classic vectors rotated by
+    -theta, so its gravity lies at -theta in its XY plane (classic: on +X). Without a usable standing
+    period nothing is corrected: the classic frames are assumed, and still_time scores it."""
+    from .stillness import rest_window
     out = {}
-    standing = stillness.rest.label != "quietest"
+    standing = stillness.rest is not None
     walk = stillness.active.slice() if stillness.active.end - stillness.active.start >= 2 else slice(0, aligned.n)
     for s in aligned.sensors:
         if not standing:
-            p = Placement(s, 0, rz(0), float("nan"), float("nan"), "no standing period")
+            p = Placement(s, 0, rz(0), float("nan"), float("nan"), NO_REST)
             if s in settings.get("tilt_sensors", ()):
                 g_walk = aligned.acc[s][walk].mean(axis=0)
-                p.tilt_walk, p.tilt_reference = angle_to_x(g_walk), "no standing period"
+                p.tilt_walk, p.tilt_reference = angle_to_x(g_walk), NO_REST
             out[s] = p
             continue
         g = aligned.acc[s][rest_window(aligned, stillness, s, settings)].mean(axis=0)

@@ -2,7 +2,7 @@
 
 ## General information
 
-IPOL article: Voisard et al., *A recording quality score for instrumented gait tests* (in preparation).
+IPOL article: Voisard et al., *A Gait Signal Quality Index for IMU-Instrumented Walk with U-Turn Test: an in-Depth Look at the Algorithm* (in preparation).
 IPOL demo: (link given once the article is published)
 Contact: cyril.voisard@gmail.com
 License: GNU Affero General Public License v3 or later (see `LICENSE`).
@@ -14,42 +14,40 @@ period, recorded with four inertial sensors: head (optional), lower back, left f
 In the spirit of the signal quality indices of the electrocardiogram, the code tells whether the
 recording can be trusted before any gait parameter is computed from it.
 
-The placement of each sensor is first detected: a sensor strapped in another way (turned in its own
-plane by 90, 180 or 270 degrees for the head and the lower back, by 180 degrees for the feet) is
-reported, its axes are brought back to the classic frame
-before the indicators are computed, and its corrected file is written (`corrected_XX.txt`) so that
-the U-turn and gait-event segmentations can be computed again on the right axes. The X axis of the lower-back sensor is
-also aligned on the vertical in its corrected file (the tilt is reported and still scored by the
-orientation group, which is computed before this alignment). Nineteen indicators are then computed **on the raw
-signals** (no filter, no offset correction), in six groups, three per sensor and three for the
-trial:
+The standing periods and the walk are first found sample by sample (a penalized change point
+detection on the deviation of the sensors from their values at rest), which gives the exact time
+spent standing still before and after the walk. The placement of each sensor is then detected: a
+sensor strapped in another way (turned in its own plane by 90, 180 or 270 degrees for the head and
+the lower back, by 180 degrees for the feet) is reported, its axes are brought back to the classic
+frame before the indicators are computed, and its corrected file is written (`corrected_XX.txt`) so
+that the U-turn and gait-event segmentations can be computed again on the right axes. The X axis of
+the lower-back sensor is also aligned on the vertical in its corrected file (the tilt is still
+scored by the orientation group, computed before this alignment). Nineteen indicators are then
+computed, in six groups, three per sensor and three for the trial:
 
 | group | question | indicators |
 |---|---|---|
-| Raw data | was the data stream received entirely? | missing, max_gap, disconnection (per sensor) |
-| Sensors | does each sensor behave as expected at rest? | still_acc, rest_acc, rest_gyr, gyro_bias (per sensor) |
-| Orientation | once the placement corrected, is each sensor aligned with the body segment, and did it stay so? | orient_rest, walk_plane_acc, walk_plane_gyr, orient_stability (lower back, feet) |
+| Raw data | was all of the data received? | missing, max_gap, disconnection (per sensor) |
+| Sensor at rest | does each sensor behave as expected at rest? | still_acc, rest_acc, rest_gyr, gyro_bias (per sensor) |
+| Orientation | is each sensor aligned as expected? | orient_rest, walk_plane_acc, walk_plane_gyr, orient_stability (lower back, feet) |
 | Protocol | was the protocol respected? | n_uturns, still_time |
-| U-turn | is the U-turn segmentation consistent? | uturn_fit, uturn_amplitude, drift_ratio, head_trunk |
-| Segmentation | are the gait events physiologically consistent? | alternation, flight |
+| U-turn detection | is the U-turn segmentation consistent? | uturn_amplitude, head_trunk, drift_ratio, uturn_fit |
+| Gait events detection | are the gait events consistent? | alternation, flight |
 
-Each indicator is a deviation from its ideal value, mapped to a quality between 0 and 100 (100 up
-to a tolerance, 50 at a half-quality deviation). Defects that the usual pre-processing corrects
-without effect on the gait algorithms are tolerated, and the orientation only scores gross errors;
-the head, which may move while the subject stands still, is not scored on movement or gyroscope
-offset at rest nor on its orientation (its placement is still detected and corrected).
-An indicator that cannot be computed because of the recording (U-turn not segmented, no gait
-events...) gets the quality 0 **and the reason**. Two cases are left out of the scores, with the
-reason reported: the indicators of a sensor that was not provided (head), and the indicators that
-need a standing period when it is missing (orientation stability, and the values at rest when the
-recording has no standing period at all), since that deviation from the protocol is already scored
-by the standing time (it is not penalised twice). A recording that ends while the subject still
-walks is reported and is at best acceptable; with `-end_required 1` (analyses of the last steps) it
-becomes critical. A recording is as good as its weakest point: the per-sensor, group and global
-scores are the minimum of what they contain, and the global score is the lowest of the six groups.
-Three classes are reported: good above 75, acceptable above 50 up to 75, critical up to 50 (a
-value on a boundary falls in the more severe class). Every definition is given in
-[`indicators.md`](indicators.md).
+Each indicator is a deviation from its ideal value, turned into a quality between 0 and 100 by a
+linear scale, a logarithmic scale or a table (100 up to a tolerance, 50 at a half-quality deviation).
+Defects that the usual pre-processing corrects without effect on the gait algorithms are tolerated.
+The head, which may move while the subject stands still, is not scored on movement or gyroscope
+offset at rest nor on its orientation (its placement is still detected and corrected). An indicator
+that is not computable (U-turn not segmented, no gait events...), not assessed (no usable standing
+period, which still_time already scores) or whose sensor was not provided is reported with its
+reason and left out of the scores. A recording is as good as its weakest point: the per-sensor and
+group scores are the minimum of what they contain, and the global score is the lowest of the
+assessed group scores. Three classes are reported: good above 75, acceptable above 50 up to 75,
+critical up to 50 (a value on a boundary falls in the more severe class). Every definition is given
+in [`indicators.md`](indicators.md), and the notebook
+[`example_datasets/step_by_step.ipynb`](example_datasets/step_by_step.ipynb) computes each step on an
+example.
 
 ## Inputs
 
@@ -83,10 +81,13 @@ medio-lateral axis. Sensors turned in their own plane are detected and corrected
 - gait events: Voisard et al., *Automatic Gait Events Detection with IMU: An in-Depth Look at the
   MP-DTW Algorithm*, IPOL (code: `ipol_gaitevents`).
 
-Both demos count the samples from the first packet counter of each file, lost packets included:
-the score uses the same convention. The result file of one demo alone is also accepted (the other
-part is then scored 0, with the reason). A failed segmentation can be reported as
-`{"uturn_error": "...", "gait_events_error": "..."}`.
+The score only reads the U-turn boundaries (`UturnBoundaries`), the number of U-turns
+(`Indicators.UTurns`), the R² of the turning model (`Indicators.R2`, optional) and the gait events
+(`LeftFootEvents`, `RightFootEvents`: pairs [toe-off, heel strike]); any other segmentation written in
+this format can be used. Both demos count the samples from the first packet counter of each file,
+lost packets included: the score uses the same convention. The result file of one demo alone is
+also accepted (the other part is then left out of the scores, with the reason). A failed
+segmentation can be reported as `{"uturn_error": "...", "gait_events_error": "..."}`.
 
 **Parameters**: acquisition frequency (Hz), unit of the acceleration (m/s², g or automatic) and of
 the angular velocity (rad/s, deg/s or automatic).
@@ -112,8 +113,7 @@ python main.py -i0 head.txt -i1 lower_back.txt -i2 left_foot.txt -i3 right_foot.
                -i4 segmentation.json -freq 100 -acc_unit m/s2 -gyr_unit rad/s
 ```
 
-`-i0` may be omitted. `-end_required 1` requires the end of the walk to be recorded (sensors still
-at the end of the recording), as needed to study the last steps. The outputs are written in the current folder; if the trial cannot be scored
+`-i0` may be omitted. The outputs are written in the current folder; if the trial cannot be scored
 (required file missing, unreadable file), the reason is written in `demo_failure.txt`.
 
 **Recommended order**: run the code first without `-i4`, to get the corrected files; run the U-turn and
@@ -130,7 +130,8 @@ a = assess_files({"HE": "head.txt", "LB": "lower_back.txt", "LF": "left_foot.txt
                  "segmentation.json", freq=100)
 print(a.table())
 write_reports(a, "out")
-save_figures(a, "out")
+save_figures(a, "out")                            # 200 dpi PNG
+save_figures(a, "out", formats=("png", "pdf"))    # and vector figures, e.g. for an article
 ```
 
 ## Example data
@@ -143,8 +144,11 @@ Scientific Data, 2025), with the segmentation given by the two IPOL demos:
 |---|---|---|
 | `1_healthy_good` | HS_58_2, healthy subject (XSens) | 87, good |
 | `2_patient_good` | PD_20_1, Parkinson's disease (TechnoConcept) | 90, good |
-| `3_healthy_acceptable` | HS_43_5, healthy subject (XSens) | 70, acceptable: end of the walk not recorded (protocol 70) and head–trunk coordination of the U-turn (74) |
-| `4_healthy_critical` | HS_48_4, healthy subject (TechnoConcept) | 21, critical: end of the walk not recorded (protocol 21) and gyroscope offset of the left foot (sensors 32); gait events normal |
+| `3_healthy_acceptable` | HS_43_5, healthy subject (XSens) | 50, critical: no standing period after the walk (protocol 50), head turning less than the trunk (U-turn 72) |
+| `4_healthy_critical` | HS_48_4, healthy subject (TechnoConcept) | 20, critical: 0.8 s of standing before the walk and none after (protocol 20); gait events normal |
+
+The notebook `example_datasets/step_by_step.ipynb` follows the article on the first example: the
+preprocessing with its figures, then the computation of every indicator and of the scores.
 
 ## Code organisation
 
@@ -153,8 +157,8 @@ Scientific Data, 2025), with the segmentation given by the two IPOL demos:
 | `main.py` | entry point of the IPOL demo |
 | `package/io.py` | reading of the raw files and units |
 | `package/timebase.py` | packet counters, lost samples, alignment of the sensors |
-| `package/stillness.py` | standing periods and walk |
-| `package/segmentation.py` | reading of the segmentation results, headings |
+| `package/stillness.py` | standing periods and walk (statistic zeta, labels by dynamic programming) |
+| `package/segmentation.py` | reading of the segmentation file |
 | `package/placement.py` | placement of the sensors: detection and correction |
 | `package/indicators/` | the six groups of indicators |
 | `package/params.py` | half-quality deviations and settings |

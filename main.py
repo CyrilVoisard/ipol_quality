@@ -10,6 +10,7 @@ Inputs (raw files of the sensors, columns PacketCounter, Acc_X/Y/Z, Gyr_X/Y/Z):
     -i3  right foot
     -i4  segmentation file: {"uturn": <uturn.json of the U-turn demo>,
                              "gait_events": <gait_events.json of the MP-DTW demo>}
+         (only the U-turn boundaries, the number of U-turns, the R^2 and the gait events are read)
 
     python main.py -i0 input_0.txt -i1 input_1.txt -i2 input_2.txt -i3 input_3.txt \\
                    -i4 input_4.json -freq 100 -acc_unit m/s2 -gyr_unit rad/s
@@ -50,9 +51,6 @@ def main():
     parser.add_argument("-freq", type=float, default=100.0, help="acquisition frequency (Hz)")
     parser.add_argument("-acc_unit", default="m/s2", choices=["m/s2", "g", "auto"])
     parser.add_argument("-gyr_unit", default="rad/s", choices=["rad/s", "deg/s", "auto"])
-    parser.add_argument("-end_required", default="0", type=lambda v: str(v).strip().lower() in ("1", "true", "yes", "on"),
-                        help="1 (or true): the end of the walk must be recorded (sensors still at the end), as for "
-                             "the analysis of the last steps; a recording that ends while walking is then critical")
     args = parser.parse_args()
     out = os.getcwd()
 
@@ -66,9 +64,7 @@ def main():
         if missing:
             raise ValueError("raw file missing for: {}".format(", ".join(missing)))
         segmentation = args.i4 if exists(args.i4) else None
-        params = default_params()
-        params["settings"]["end_standing_required"] = bool(args.end_required)
-        a = assess_files(files, segmentation, args.freq, trial_id="uploaded trial", params=params,
+        a = assess_files(files, segmentation, args.freq, trial_id="uploaded trial", params=default_params(),
                          acc_unit=args.acc_unit, gyr_unit=args.gyr_unit)
     except Exception as error:
         with open(os.path.join(out, "demo_failure.txt"), "w") as f:

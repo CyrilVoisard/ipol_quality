@@ -12,8 +12,8 @@ from matplotlib.patches import FancyBboxPatch
 
 from .params import FEET, GRAVITY, SENSORS
 from .scoring import combine
-from .indicators.uturn import walk_vertical
-from .segmentation import lb_heading, vertical_yaw_rate
+from .indicators.uturn import heading, turn
+from .stillness import gyr_activity, quietest, rest_window
 
 # --- palette -------------------------------------------------------------------------------
 BACKGROUND = "#ffffff"           # warm alternative: "#fbf8f3"
@@ -26,7 +26,7 @@ SENSOR_NAMES = {"HE": "head", "LB": "lower back", "LF": "left foot", "RF": "righ
 # axes in greys, so that only the qualities are in colour
 AXIS_COLORS = {"X": "#c3cbd4", "Y": "#e1e5ea", "Z": "#a5b0bd"}
 _LOW, _MID, _HIGH = "#e07a5f", "#f2c14e", "#6ab187"
-GROUP_TITLES = {"raw": "Raw data", "sensor": "Sensors", "orientation": "Orientation", "protocol": "Protocol",
+GROUP_TITLES = {"raw": "Raw data", "sensor": "Sensor at rest", "orientation": "Orientation", "protocol": "Protocol",
                 "uturn": "U-turn", "segmentation": "Segmentation"}
 
 # --- font: Inter is shipped with the code (SIL Open Font License, package/fonts/OFL.txt) so that
@@ -104,15 +104,15 @@ def _critical_lines(assessment, n_max=10):
         lines.append("{:<14} {:<28} {:>3}   {}".format(GROUP_TITLES[i.group], what, _fmt(i.quality), why))
     if len(crit) > n_max:
         lines.append("… and {} more (see quality.txt)".format(len(crit) - n_max))
-    from .report import not_assessed
-    skipped = not_assessed(assessment)
+    from .report import left_out
+    skipped = left_out(assessment)
     for name, sensors, reason in skipped:
         reason = reason if len(reason) <= 64 else reason[:63] + "…"
         what = "{} {}".format(name, sensors.replace(", ", ",")).strip()
-        lines.append("{:<14} {:<28} {:>3}   {}".format("Not assessed", what[:28], "–", reason))
+        lines.append("{:<14} {:<28} {:>3}   {}".format("Left out", what[:28], "–", reason))
     head = "Indicators at 75 or below (critical up to 50)" if crit else "No indicator at 75 or below"
     if skipped:
-        head += "  ·  not assessed (left out of the scores)"
+        head += "  ·  left out of the scores"
     return head, lines
 
 
@@ -217,9 +217,8 @@ def _sensor_card(ax, x, y, s, assessment, w=2.25, h=1.02):
 def score_figure(assessment, title=None):
     """Score at a glance. Left: the four sensors on a schematic body seen from the back
     (placement detected and corrected, scores of the raw data, of the rest and of the orientation of
-    each sensor). Centre: the three sensor-level groups, the global score (the lowest of the six
-    groups) and
-    the three trial-level groups (protocol, U-turn, segmentation)."""
+    each sensor). Centre: the three sensor-level groups, the global score and the three trial-level
+    groups (protocol, U-turn, segmentation)."""
     sc = assessment.scores
     head, lines = _critical_lines(assessment)
     W, top, main, scale, gap, line = 15.5, 0.55, 7.2, 0.45, 0.42, 0.165
@@ -261,11 +260,11 @@ def score_figure(assessment, title=None):
     _progress_ring(ax, gx, gy, 1.05, sc.global_score, lw=19, fontsize=42)
     from .scoring import quality_class
     klass = quality_class(sc.global_score, assessment.params["settings"])
-    ax.text(gx, gy - 1.62, "{}lowest of the six groups".format(klass + "  ·  " if klass else ""), ha="center",
-            va="center", fontsize=8.5, color=INK2)
+    if klass:
+        ax.text(gx, gy - 1.62, klass, ha="center", va="center", fontsize=10, color=INK2)
     ax.text(lx, main - 0.25, "All sensors", ha="center", fontsize=12, weight="bold", color=INK)
     ax.text(tx, main - 0.25, "Trial", ha="center", fontsize=12, weight="bold", color=INK)
-    for column, x0, side in (((("raw", "Raw data"), ("sensor", "At rest"), ("orientation", "Orientation")), lx, -1),
+    for column, x0, side in (((("raw", "Raw data"), ("sensor", "Sensor at rest"), ("orientation", "Orientation")), lx, -1),
                              ((("protocol", "Protocol"), ("uturn", "U-turn"), ("segmentation", "Segmentation")), tx, 1)):
         for (g, label), y in zip(column, ys):
             ax.plot([gx + side * 1.42, x0 - side * 0.62], [gy, y], color=quality_color(sc.groups[g]), lw=2.5,
@@ -332,7 +331,12 @@ def _sensor_chips(a, group):
 
 
 def _rest_slice(a, s, window=None):
-    from .indicators.sensor import rest_window
+    """Quietest second of sensor s in the standing period (the whole recording without a usable
+    standing period: shown, not scored)."""
+    if window is None and a.stillness.rest is None:
+        st = a.params["settings"]
+        act = gyr_activity(a.aligned, s, st["still_win"])
+        return slice(*quietest(act, int(round(st["rest_sub"] * a.aligned.freq))))
     return rest_window(a.aligned, a.stillness, s, a.params["settings"], window)
 
 
@@ -371,26 +375,25 @@ def construction_sheet(assessment):
     _panel(ax, "raw", "stream of each sensor (lost samples in black)", a.scores.groups["raw"],
            _sensor_chips(a, "raw"), xlabel="time (s)")
 
-    # B. phases ---------------------------------------------------------------------------------
+    # B. standing periods and walk --------------------------------------------------------------
     ax = fig.add_subplot(col_t[0])
-    for w, name in ((st.before, "standing"), (st.after, "standing")):
+    for w in (st.before, st.after):
         if w is not None:
             ax.axvspan(w.start / freq, w.end / freq, color="#e6eaf0", zorder=0)
-            ax.text((w.start + w.end) / 2 / freq, 0.93, name, transform=ax.get_xaxis_transform(), ha="center",
-                    fontsize=7.5, color=INK2)
+            ax.text((w.start + w.end) / 2 / freq, 0.93, "standing {:.2f} s".format(w.duration(freq)),
+                    transform=ax.get_xaxis_transform(), ha="center", fontsize=7.5, color=INK2)
     ax.axvspan(st.active.start / freq, st.active.end / freq, color="#f6efe3", zorder=0)
     ax.text((st.active.start + st.active.end) / 2 / freq, 0.93, "walk", transform=ax.get_xaxis_transform(),
             ha="center", fontsize=7.5, color=INK2)
-    ax.plot(t, st.activity_acc / st.threshold_acc, color=INK, lw=1, label="acceleration")
-    ax.plot(t, st.activity_gyr / st.threshold_gyr, color=INK2, lw=1, ls="--", label="angular velocity")
+    ax.plot(t, np.clip(st.zeta, 1e-2, None), color=INK, lw=0.8)
     ax.axhline(1, color=INK2, lw=0.9, ls=":")
     ax.set_yscale("log")
-    ax.legend(fontsize=7, frameon=False, loc="lower center", ncol=2)
+    ax.set_ylim(1e-2, max(10.0, float(np.max(st.zeta)) * 2))
     i = _ind(a, "still_time")
     _panel(ax, "protocol", "standing {:.1f} s before the walk, {:.1f} s after".format(st.t_before, st.t_after),
            a.scores.groups["protocol"], [("standing time {}".format(_fmt(i.quality)), i.quality),
                                          ("U-turns {}".format(_fmt(_ind(a, "n_uturns").quality)), _ind(a, "n_uturns").quality)],
-           xlabel="time (s)", ylabel="activity / threshold")
+           xlabel="time (s)", ylabel="ζ (1: threshold)")
 
     # C. acceleration at rest ------------------------------------------------------------------
     ax = fig.add_subplot(col_s[1])
@@ -400,7 +403,9 @@ def construction_sheet(assessment):
         ax.plot(x, np.linalg.norm(al.acc[s][w], axis=1) - GRAVITY, color=SENSOR_COLORS[s], lw=1.1, label=s)
     ax.axhline(0, color=INK, lw=0.8, ls=":")
     ax.legend(fontsize=7, frameon=False, ncol=4, loc="upper right")
-    _panel(ax, "sensor", "|acceleration| − g on the quietest second ({} window)".format(st.rest.label),
+    where = "standing {} the walk".format(st.rest.label) if st.rest is not None else \
+        "no usable standing period, not scored"
+    _panel(ax, "sensor", "|acceleration| − g on the quietest second ({})".format(where),
            a.scores.groups["sensor"], [("{} {}".format(s, _fmt(_ind(a, "still_acc", s).quality)), _ind(a, "still_acc", s).quality)
                                        for s in sensors], xlabel="time in the window (s)", ylabel="m/s²")
 
@@ -467,8 +472,7 @@ def construction_sheet(assessment):
     labels, k = [], 0
     act = st.active.slice()
     for s in sensors:
-        g = np.mean(al.acc[s][_rest_slice(a, s)], axis=0)
-        e = np.mean((al.acc[s][act] - g) ** 2, axis=0)
+        e = np.mean((al.acc[s][act] - np.mean(al.acc[s][act], axis=0)) ** 2, axis=0)
         rows = [("acceleration " + s, e / np.sum(e), ("X", "Z"))]
         if s in FEET:
             eg = np.mean(al.gyr[s][act] ** 2, axis=0)
@@ -495,8 +499,8 @@ def construction_sheet(assessment):
     # G. U-turn -------------------------------------------------------------------------------------------
     ax = fig.add_subplot(col_t[1])
     chips = [(lab + " " + _fmt(_ind(a, n).quality), _ind(a, n).quality)
-             for lab, n in (("fit", "uturn_fit"), ("amplitude", "uturn_amplitude"), ("drift", "drift_ratio"),
-                            ("head/trunk", "head_trunk"))]
+             for lab, n in (("amplitude", "uturn_amplitude"), ("head/trunk", "head_trunk"), ("drift", "drift_ratio"),
+                            ("fit", "uturn_fit"))]
     draw_uturn(ax, a)
     _panel(ax, "uturn", "", a.scores.groups["uturn"], chips, xlabel="time (s)", ylabel="deg")
 
@@ -511,40 +515,41 @@ def construction_sheet(assessment):
 
 
 _LABELS = {
-    "en": {"lb": "lower back (model input)", "he": "head (about the vertical)", "model": "fitted model",
-           "no_uturn": "U-turn not segmented", "no_events": "no gait events"},
-    "fr": {"lb": "tronc (entrée du modèle)", "he": "tête (autour de la verticale)", "model": "modèle ajusté",
-           "no_uturn": "demi-tour non segmenté", "no_events": "pas d'événements de marche"},
+    "en": {"lb": "lower back", "he": "head", "no_uturn": "U-turn not segmented", "no_events": "no gait events",
+           "turn": "turn {:.0f}°"},
+    "fr": {"lb": "tronc", "he": "tête", "no_uturn": "demi-tour non segmenté", "no_events": "pas d'événements de marche",
+           "turn": "rotation {:.0f}°"},
 }
 
 
 def draw_uturn(ax, assessment, lang="en"):
-    """Heading of the lower back (input of the U-turn model) and of the head, fitted model and
-    boundaries of the U-turn (no quality value)."""
+    """Heading of the lower back and of the head about the vertical (the input of uturn_amplitude
+    and head_trunk), with the boundaries of the U-turn and the windows of 1 s over which the heading
+    is averaged on each side (no quality value)."""
     a, al, seg = assessment, assessment.aligned, assessment.segmentation
     freq, t, u, lab = al.freq, al.time, seg.uturn, _LABELS[lang]
     if u is None:
         ax.text(0.5, 0.5, "{}\n{}".format(lab["no_uturn"], seg.uturn_error), transform=ax.transAxes, ha="center",
                 va="center", fontsize=9, color=_LOW)
         return
-    p = (a.placement or {}).get("LB")
-    theta, model = lb_heading(al, u, None if p is None or p.R_tilt is None else p.R_tilt[0])
+    st = a.params["settings"]
+    m = int(round(st["turn_margin"] * freq))
     ax.axvspan(u.start / freq, u.end / freq, color="#f6efe3", zorder=0)
-    ax.plot(t, theta, color=SENSOR_COLORS["LB"], lw=1.4, label=lab["lb"])
+    for lo, hi in ((max(u.start - m, 0), u.start), (u.end, min(u.end + m, al.n))):
+        ax.axvspan(lo / freq, hi / freq, color="#e6eaf0", zorder=0)
+    h_lb = heading(al, a.stillness, "LB", st)
+    sign = 1.0 if h_lb[min(u.end, al.n - 1)] >= h_lb[u.start] else -1.0     # drawn as an increasing turn
+    curves = [("LB", lab["lb"], h_lb)]
     if "HE" in al.acc:
-        st = a.params["settings"]
-        yaw_he = vertical_yaw_rate(al, "HE", walk_vertical(al, a.stillness, "HE", st))
-        yaw_lb = vertical_yaw_rate(al, "LB", walk_vertical(al, a.stillness, "LB", st))
-        sign = np.sign(np.sum(yaw_lb[u.start:u.end]) * (theta[min(u.end, al.n - 1)] - theta[max(u.start, 0)])) or 1
-        th = sign * np.cumsum(yaw_he) / freq
-        before = slice(max(u.start - int(freq), 0), max(u.start, 1))
-        th = th - np.median(th[before]) + np.median(theta[before])
-        ax.plot(t, th, color=SENSOR_COLORS["HE"], lw=1.1, label=lab["he"])
-    x = (np.arange(*u.fit_window[:2]) if len(model) == u.fit_window[1] - u.fit_window[0]
-         else np.arange(len(model)) + max(u.fit_window[0], 0)) / freq
-    ax.plot(x, model, color=INK, lw=1.3, ls="--", label=lab["model"])
+        curves.append(("HE", lab["he"], heading(al, a.stillness, "HE", st)))
+    for s, name, h in curves:
+        h = sign * (h - np.mean(h[max(u.start - m, 0):max(u.start, 1)]))
+        ax.plot(t, h, color=SENSOR_COLORS[s], lw=1.3,
+                label="{}, {}".format(name, lab["turn"].format(turn(h, u.start, u.end, m))))
     for b in (u.start, u.end):
         ax.axvline(b / freq, color=INK, lw=0.8)
+    ax.axhline(0, color=INK2, lw=0.6, ls=":")
+    ax.axhline(180, color=INK2, lw=0.6, ls=":")
     ax.legend(fontsize=7, frameon=False, loc="lower right")
 
 

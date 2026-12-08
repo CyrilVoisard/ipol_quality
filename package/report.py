@@ -39,11 +39,14 @@ def to_dict(assessment):
                    "critical": [{"group": g, "indicator": n, "sensor": s, "quality": _r(q, 1)} for g, n, s, q in sc.critical]},
         "indicators": [{"group": i.group, "name": i.name, "sensor": i.sensor, "value": _r(i.value, 4), "unit": i.unit,
                         "quality": _r(i.quality, 1), "note": i.note} for i in a.indicators],
-        "standing": {"before_s": _r(st.t_before, 2), "after_s": _r(st.t_after, 2), "rest_window": st.rest.label,
+        "standing": {"before_s": _r(st.t_before, 2), "after_s": _r(st.t_after, 2),
+                     "before": None if st.before is None else [st.before.start, st.before.end],
+                     "after": None if st.after is None else [st.after.start, st.after.end],
+                     "rest_values": None if st.rest is None else st.rest.label,
                      "walk": [st.active.start, st.active.end]},
         "segmentation": {"source": seg.source,
-                         "uturn": None if u is None else {"start": u.start, "end": u.end, "amplitude_deg": _r(u.amplitude, 1),
-                                                          "r2": _r(u.r2, 4), "n_uturns": u.n_uturns},
+                         "uturn": None if u is None else {"start": u.start, "end": u.end, "r2": _r(u.r2, 4),
+                                                          "n_uturns": u.n_uturns},
                          "uturn_error": seg.uturn_error,
                          "gait_events": 0 if seg.gait_events is None else len(seg.gait_events),
                          "gait_events_error": seg.gait_events_error},
@@ -65,8 +68,8 @@ def placement_messages(assessment):
     a, out = assessment, []
     unchecked = [s for s, p in (a.placement or {}).items() if not p.checked]
     if unchecked:
-        out.append("no standing period: placement not checked and nothing corrected ({}), classic frames "
-                   "assumed".format(", ".join(unchecked)))
+        out.append("no usable standing period: placement not checked and nothing corrected ({}), classic "
+                   "frames assumed".format(", ".join(unchecked)))
     for s, p in (a.placement or {}).items():
         if p.classic:
             continue
@@ -87,13 +90,13 @@ def placement_messages(assessment):
     return out
 
 
-def not_assessed(assessment):
-    """[(name, sensors, reason)] of the indicators not assessed (left out of the scores)."""
+def left_out(assessment):
+    """[(name, sensors, reason)] of the indicators not computable or not assessed (left out of the
+    scores); the indicators of a sensor not provided are not listed."""
     groups = {}
     for i in assessment.indicators:
-        if i.quality is None and i.note.startswith("not assessed: "):
-            key = (i.name, i.note[len("not assessed: "):])
-            groups.setdefault(key, []).append(i.sensor or "")
+        if i.quality is None and i.note != "sensor not provided":
+            groups.setdefault((i.name, i.note), []).append(i.sensor or "")
     return [(name, ", ".join(s for s in sensors if s), reason) for (name, reason), sensors in groups.items()]
 
 
@@ -104,14 +107,14 @@ def text_report(assessment):
     st = assessment.params["settings"]
     cls = lambda v: "  " + CLASS_NAMES[quality_class(v, st)]    # noqa: E731
     lines = ["Recording quality score -- {}".format(assessment.trial_id), "-" * 60,
-             "{:<34}{}{}   (lowest of the six groups)".format("Global score", fmt(sc.global_score), cls(sc.global_score)),
+             "{:<34}{}{}".format("Global score", fmt(sc.global_score), cls(sc.global_score)),
              "Classes: good above {:g}, acceptable above {:g} up to {:g}, critical up to {:g}".format(
                  st["good"], st["critical"], st["good"], st["critical"]), ""]
-    names = {"raw": "Raw data", "sensor": "Sensors at rest", "orientation": "Orientation (purity)",
-             "protocol": "Protocol (trial)", "uturn": "U-turn segmentation", "segmentation": "Gait events segmentation"}
+    names = {"raw": "Raw data", "sensor": "Sensor at rest", "orientation": "Orientation",
+             "protocol": "Protocol", "uturn": "U-turn detection", "segmentation": "Gait events detection"}
     for g, v in sc.groups.items():
-        lines.append("  {:<32}{}{}".format(names[g], fmt(v), cls(v)))
-    lines += ["", "Per sensor            raw  sensor  orientation"]
+        lines.append("  {:<32}{}{}".format(names[g], fmt(v), cls(v) if v is not None else "  not assessed"))
+    lines += ["", "Per sensor            raw    rest  orientation"]
     for s in SENSORS:
         p = sc.per_sensor[s]
         if all(v is None for v in p.values()):
@@ -132,9 +135,9 @@ def text_report(assessment):
         for i in low:
             lines.append("  {:<13}{:<17}{:<4}{}{}  {}".format(i.group, i.name, i.sensor or "", fmt(i.quality),
                                                             cls(i.quality), i.note))
-    skipped = not_assessed(assessment)
+    skipped = left_out(assessment)
     if skipped:
-        lines += ["", "Not assessed (left out of the scores)"]
+        lines += ["", "Left out of the scores"]
         for name, sensors, reason in skipped:
             lines.append("  {:<17}{:<16}{}".format(name, sensors, reason))
     if assessment.aligned.warnings:
@@ -153,14 +156,17 @@ def write_reports(assessment, output, prefix=""):
     assessment.table().to_csv(os.path.join(output, prefix + "indicators.csv"), index=False)
 
 
-def save_figures(assessment, output, prefix="", dpi=110):
-    """Write score.png and construction.png in ``output``."""
+def save_figures(assessment, output, prefix="", dpi=200, formats=("png",)):
+    """Write score and construction figures in ``output``, in each of ``formats`` ("png", and "pdf"
+    or "svg" for vector figures, e.g. for an article)."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from .figures import STYLE, construction_sheet, score_figure
+    os.makedirs(output, exist_ok=True)
     for name, draw in (("score", score_figure), ("construction", construction_sheet)):
         fig = draw(assessment)
-        with plt.rc_context(STYLE):
-            fig.savefig(os.path.join(output, prefix + name + ".png"), dpi=dpi, facecolor=fig.get_facecolor())
+        with plt.rc_context(dict(STYLE, **{"pdf.fonttype": 42, "svg.fonttype": "none"})):
+            for fmt in formats:
+                fig.savefig(os.path.join(output, prefix + name + "." + fmt), dpi=dpi, facecolor=fig.get_facecolor())
         plt.close(fig)

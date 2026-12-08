@@ -1,5 +1,10 @@
 # Copyright (C) 2026 Cyril Voisard
 # SPDX-License-Identifier: AGPL-3.0-or-later
+"""Aggregation of the qualities (article, Section 3.2): the minimum of what a score contains.
+
+Only the computed indicators enter the scores: the indicators not computable, not assessed or of a
+sensor not provided have no quality (None) and are left out. A score with nothing to aggregate is
+None (not assessed)."""
 
 from dataclasses import dataclass, field
 
@@ -11,14 +16,14 @@ UPSTREAM = ("raw", "sensor", "orientation")
 
 @dataclass
 class Scores:
-    groups: dict                    # group -> score or None
-    per_sensor: dict                # sensor -> {upstream group -> score or None}
-    global_score: float = None
+    groups: dict                    # group -> score, None when not assessed
+    per_sensor: dict                # sensor -> {sensor-level group -> score or None}
+    global_score: float = None      # lowest of the assessed group scores
     critical: list = field(default_factory=list)   # (group, name, sensor, quality)
 
 
 def combine(values):
-    """Score of a set of qualities: its weakest point (None values are ignored)."""
+    """Score of a set of qualities: its weakest point (None values are left out; None if empty)."""
     values = [v for v in values if v is not None]
     return float(min(values)) if values else None
 
@@ -44,7 +49,6 @@ def aggregate(indicators, params):
         elements = [per_sensor[s][g] for s in SENSORS] if g in UPSTREAM else []
         elements += [i.quality for i in indicators if i.group == g and i.sensor is None]
         groups[g] = combine(elements)
-    # global score: the lowest of the six groups (the recording is as good as its weakest point)
     global_score = combine(list(groups.values()))
     critical_list = [(i.group, i.name, i.sensor, i.quality) for i in indicators
                      if i.quality is not None and i.quality <= critical]

@@ -1,73 +1,66 @@
 # Copyright (C) 2026 Cyril Voisard
 # SPDX-License-Identifier: AGPL-3.0-or-later
+"""Sensor at rest: does it behave as expected at rest? (article, Section 4.2)
+
+The four indicators are computed on the quietest second W_s of the standing period, before any
+correction. Without a usable standing period they are not assessed (still_time scores it)."""
 
 import numpy as np
 
 from ..params import GRAVITY, SENSORS
-from ..stillness import activity, quietest
+from ..stillness import rest_window  # noqa: F401  (also imported from here by older scripts)
 from .base import absent, impossible, make, not_assessed
 
 GROUP = "sensor"
-_NAMES = (("still_acc", "m/s^2"), ("rest_acc", "%"), ("rest_gyr", "%"), ("gyro_bias", "deg/s"))
-#: indicators of movement and offset at rest, not computed for the head (it may move while standing)
-_BODY_ONLY = ("rest_acc", "rest_gyr", "gyro_bias")
-
-
-def rest_window(aligned, stillness, sensor, settings, window=None):
-    """Quietest sub-window of ``sensor`` within ``window`` (default: the rest window)."""
-    window = window or stillness.rest
-    _, act = activity(aligned, (sensor,), settings["still_win"])
-    length = int(round(settings["rest_sub"] * aligned.freq))
-    return slice(*quietest(act, length, window.start, window.end))
+NAMES = (("still_acc", "m/s^2"), ("rest_acc", "-"), ("rest_gyr", "-"), ("gyro_bias", "deg/s"))
+#: indicators not computed for the head, which may move while the subject stands still
+BODY_ONLY = ("rest_acc", "rest_gyr", "gyro_bias")
+NO_REST = "no usable standing period (scored by still_time)"
 
 
 def compute(aligned, stillness, segmentation, params):
     st = params["settings"]
     out = []
-    rest, active = stillness.rest, stillness.active
-    where = "quietest 1 s standing {} the walk".format(rest.label)
-    note = lambda text: "{}, {}".format(text, where)    # noqa: E731
-    walk = active.end - active.start >= 2
+    a = stillness.active.slice()
+    walk = stillness.active.end - stillness.active.start >= 2
     for s in SENSORS:
-        names = [(n, u) for n, u in _NAMES if s in st["still_sensors"] or n not in _BODY_ONLY]
+        names = [(n, u) for n, u in NAMES if s in st["still_sensors"] or n not in BODY_ONLY]
         if s not in aligned.acc:
             out += [absent(name, GROUP, s, unit) for name, unit in names]
             continue
-        if rest.label == "quietest":
-            # no standing period at all: the quietest second is taken while walking, so the values at
-            # rest would score the walk instead of the sensor; the missing standing periods are scored
-            # by still_time
-            out += [not_assessed(name, GROUP, s, unit, "no standing period (scored by still_time)")
-                    for name, unit in names]
+        if stillness.rest is None:
+            out += [not_assessed(name, GROUP, s, unit, NO_REST) for name, unit in names]
             continue
         acc, gyr = aligned.acc[s], aligned.gyr[s]
-        w, a = rest_window(aligned, stillness, s, st), active.slice()
-        acc_norm = np.mean(np.linalg.norm(acc[w], axis=1))
-        out.append(make("still_acc", GROUP, s, acc_norm, "m/s^2", abs(acc_norm - GRAVITY), params,
-                        note=note("|a| = {:.2f} m/s^2".format(acc_norm))))
+        w = rest_window(aligned, stillness, s, st)                   # W_s
+        where = "quietest second of the standing period {} the walk".format(stillness.rest.label)
+
+        # still_acc: | mean norm of the acceleration on W_s - g |
+        norm = np.mean(np.linalg.norm(acc[w], axis=1))
+        out.append(make("still_acc", GROUP, s, norm, "m/s^2", abs(norm - GRAVITY), params,
+                        note="|a| = {:.2f} m/s^2 on the {}".format(norm, where)))
         if s not in st["still_sensors"]:
-            continue    # the head may move while the subject stands still: no indicator of movement at rest
-        abar = np.mean(acc[w], axis=0)
-        dyn = np.linalg.norm(acc - abar, axis=1)
-        if walk:
-            # movement at rest relative to the walk; the angular velocity without its offset, which
-            # is scored by gyro_bias alone
-            gyr_rest = np.linalg.norm(gyr[w] - np.mean(gyr[w], axis=0), axis=1)
-            gyr_walk = np.linalg.norm(gyr[a] - np.mean(gyr[a], axis=0), axis=1)
-            if np.mean(dyn[a]) > 0 and np.mean(gyr_walk) > 0:
-                rest_acc = 100.0 * np.mean(dyn[w]) / np.mean(dyn[a])
-                rest_gyr = 100.0 * np.mean(gyr_rest) / np.mean(gyr_walk)
-                out.append(make("rest_acc", GROUP, s, rest_acc, "%", rest_acc, params,
-                                note=note("{:.0f} % of the walking level".format(rest_acc))))
-                out.append(make("rest_gyr", GROUP, s, rest_gyr, "%", rest_gyr, params,
-                                note=note("{:.0f} % of the walking level".format(rest_gyr))))
-            else:
-                out.append(impossible("rest_acc", GROUP, s, "%", "no movement during the walk"))
-                out.append(impossible("rest_gyr", GROUP, s, "%", "no movement during the walk"))
+            continue
+
+        # rest_acc, rest_gyr: movement at rest relative to the walk, offsets removed
+        abar, wbar = np.mean(acc[w], axis=0), np.mean(gyr[w], axis=0)
+        if not walk:
+            out += [impossible("rest_acc", GROUP, s, "-", "no walk detected"),
+                    impossible("rest_gyr", GROUP, s, "-", "no walk detected")]
         else:
-            out.append(impossible("rest_acc", GROUP, s, "%", "no walk detected"))
-            out.append(impossible("rest_gyr", GROUP, s, "%", "no walk detected"))
-        bias = np.rad2deg(np.linalg.norm(np.mean(gyr[w], axis=0)))
-        out.append(make("gyro_bias", GROUP, s, bias, "deg/s", bias, params,
-                        note=note("offset {:.1f} deg/s".format(bias))))
+            acc_rest = np.mean(np.linalg.norm(acc[w] - abar, axis=1))
+            acc_walk = np.mean(np.linalg.norm(acc[a] - abar, axis=1))
+            gyr_rest = np.mean(np.linalg.norm(gyr[w] - wbar, axis=1))
+            gyr_walk = np.mean(np.linalg.norm(gyr[a] - np.mean(gyr[a], axis=0), axis=1))
+            for name, rest, moving in (("rest_acc", acc_rest, acc_walk), ("rest_gyr", gyr_rest, gyr_walk)):
+                if moving > 0:
+                    ratio = rest / moving
+                    out.append(make(name, GROUP, s, ratio, "-", ratio, params,
+                                    note="{:.0f} % of the walking level".format(100 * ratio)))
+                else:
+                    out.append(impossible(name, GROUP, s, "-", "no movement during the walk"))
+
+        # gyro_bias: norm of the offset of the gyroscope at rest (deg/s)
+        bias = float(np.degrees(np.linalg.norm(wbar)))
+        out.append(make("gyro_bias", GROUP, s, bias, "deg/s", bias, params, note="offset {:.1f} deg/s".format(bias)))
     return out
