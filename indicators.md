@@ -7,8 +7,7 @@ default values of the parameters are those of `package/params.py`.
 
 The test is a standing period, a 10 m straight walk, a U-turn, a 10 m walk back and a standing
 period. The protocols ask for 2 to 6 s of standing before the walk and 1 to 3 s after it; the
-score asks for 4 s before and 2 s after, the standing period before the walk weighing more (see
-still_time). Sensors: head HE (optional), lower back LB, left foot LF,
+score asks for 2 s before and 2 s after. Sensors: head HE (optional), lower back LB, left foot LF,
 right foot RF; set $\mathcal{S}$, feet $\mathcal{F}=\{LF,RF\}$. For a sensor $s$ and a sample $i$:
 acceleration $\mathbf{a}_s(i)$ (m/s², gravity included), angular velocity $\boldsymbol{\omega}_s(i)$
 (rad/s), packet counter $c_s(i)$; frequency $F$; $g=9.81$ m/s².
@@ -160,11 +159,9 @@ orient_rest is not assessed without a usable standing period.
 | indicator | deviation $\delta$ | scale | $\delta_{100}$ | $\delta_{50}$ |
 |---|---|---|---|---|
 | n_uturns | $\lvert n_u-1\rvert$: 100 for one U-turn, 75 for two, 50 for three, 0 for none or more than three | table | – | – |
-| still_time | $\max\big(1-s_b/T_b,\ (1-s_a/T_a)/4\big)$, $s_b=\min(t_b,T_b)$, $s_a=\min(t_a,T_a)$, $T_b=4$ s, $T_a=2$ s | linear | 0 | 0.5 |
+| still_time | $1-(s_b+s_a)/(T_b+T_a)$, $s_b=\min(t_b,T_b)$, $s_a=\min(t_a,T_a)$, $T_b=T_a=2$ s | linear | 0 | 0.5 |
 
-Hence $Q=\min(100\,s_b/T_b,\ 75+25\,s_a/T_a)$. The standing period before the walk gives the rest
-values: below 2 s the quality is critical. The one after the walk only shows that the walk ended and
-weighs a quarter: a recording that ends while the feet still move ($t_a=0$) is at most acceptable (75).
+A recording that ends while the feet still move ($t_a=0$) has $\delta\ge0.5$: critical.
 
 ### U-turn detection — is the segmentation consistent? (trial)
 

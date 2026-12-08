@@ -15,6 +15,6 @@ from .params import default_params
 from .pipeline import Assessment, assess, assess_files, assess_trial
 from .timebase import align
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 __all__ = ["Assessment", "align", "assess", "assess_files", "assess_trial", "default_params",
            "iter_trial_dirs", "load_files", "load_trial"]

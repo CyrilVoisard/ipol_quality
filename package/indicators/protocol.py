@@ -35,16 +35,14 @@ def protocol(stillness, segmentation, params):
                         q=table.get(u.n_uturns, 0.0),
                         note="{} U-turn{} counted".format(u.n_uturns, "s" if u.n_uturns != 1 else "")))
 
-    # still_time: the standing period before the walk decides; the one after the walk weighs a
-    # quarter. delta = max(1 - s_b / T_b, (1 - s_a / T_a) / 4), so Q = min(100 s_b / T_b, 75 + 25 s_a / T_a)
-    tb, ta, w = st["still_before_target"], st["still_after_target"], st["still_after_weight"]
+    # still_time: missing share of the standing time, 1 - (s_b + s_a) / (T_b + T_a)
+    tb, ta = st["still_before_target"], st["still_after_target"]
     sb, sa = min(stillness.t_before, tb), min(stillness.t_after, ta)
     note = "standing {:.1f} s before the walk ({:g} s expected) and {:.1f} s after ({:g} s expected)".format(
         stillness.t_before, tb, stillness.t_after, ta)
     if stillness.t_after == 0:
         note += "; feet still moving at the end: the end of the walk is not recorded"
-    delta = max(1.0 - sb / tb, w * (1.0 - sa / ta))
-    out.append(make("still_time", GROUP, None, sb + sa, "s", delta, params, note=note))
+    out.append(make("still_time", GROUP, None, sb + sa, "s", 1.0 - (sb + sa) / (tb + ta), params, note=note))
     return out
 
 
@@ -92,7 +90,8 @@ def orientation(aligned, stillness, params):
             g1 = np.mean(acc[rest_window(aligned, stillness, s, st, stillness.after)], axis=0)
             cos = np.dot(g0, g1) / (np.linalg.norm(g0) * np.linalg.norm(g1))
             angle = float(np.degrees(np.arccos(np.clip(cos, -1.0, 1.0))))
-            out.append(make("orient_stability", ORIENTATION, s, angle, "deg", angle, params))
+            out.append(make("orient_stability", ORIENTATION, s, angle, "deg", angle, params,
+                            note="tilt changed by {:.1f}° between the standing periods".format(angle)))
     return out
 
 

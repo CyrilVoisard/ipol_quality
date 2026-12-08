@@ -37,7 +37,7 @@ for _f in ("Inter-Regular.otf", "Inter-Bold.otf"):
         font_manager.fontManager.addfont(os.path.join(_FONT_DIR, _f))
     except (OSError, RuntimeError):
         pass
-STYLE = {"font.family": "sans-serif", "font.sans-serif": ["Inter", "DejaVu Sans"]}
+STYLE = {"font.family": ["Inter", "DejaVu Sans"]}
 
 
 def styled(function):
@@ -87,62 +87,42 @@ def _progress_ring(ax, cx, cy, r, value, lw, fontsize, label=None):
         ax.text(cx, cy - 0.33 * r - 0.08, label, ha="center", va="top", fontsize=fontsize * 0.32, color=INK2, zorder=5)
 
 
-def _critical_lines(assessment, n_max=10):
-    """Text lines of the placement corrections, of the indicators at 75 or below and of the
-    indicators not assessed, and the heading of the list."""
-    from .report import placement_messages
+def _critical_rows(assessment, n_max=10):
+    """Rows (group, indicator, quality, reason) of the placement corrections, of the indicators at 75
+    or below and of the indicators left out of the scores, and the heading of the list."""
+    from .report import left_out, placement_messages
     st = assessment.params["settings"]
     crit = sorted([i for i in assessment.indicators if i.quality is not None and i.quality <= st["good"]],
                   key=lambda i: i.quality)
-    lines = []
-    for m in placement_messages(assessment):
-        lines.append("{:<14} {}".format("Placement", m if len(m) <= 100 else m[:99] + "…"))
+    rows = [("Placement", m, None, None) for m in placement_messages(assessment)]
     for i in crit[:n_max]:
-        what = "{} {}".format(i.name, i.sensor or "").strip()
         why = i.note if i.note else "value {:.3g} {}".format(i.value, i.unit) if i.value is not None else ""
-        why = why if len(why) <= 64 else why[:63] + "…"
-        lines.append("{:<14} {:<28} {:>3}   {}".format(GROUP_TITLES[i.group], what, _fmt(i.quality), why))
+        rows.append((GROUP_TITLES[i.group], "{} {}".format(i.name, i.sensor or "").strip(), i.quality, why))
     if len(crit) > n_max:
-        lines.append("… and {} more (see quality.txt)".format(len(crit) - n_max))
-    from .report import left_out
+        rows.append(("", "… and {} more indicators at 75 or below (see quality.txt)".format(len(crit) - n_max),
+                     None, None))
     skipped = left_out(assessment)
     for name, sensors, reason in skipped:
-        reason = reason if len(reason) <= 64 else reason[:63] + "…"
-        what = "{} {}".format(name, sensors.replace(", ", ",")).strip()
-        lines.append("{:<14} {:<28} {:>3}   {}".format("Left out", what[:28], "–", reason))
+        rows.append(("Left out", "{} {}".format(name, sensors).strip(), "–", reason))
     head = "Indicators at 75 or below (critical up to 50)" if crit else "No indicator at 75 or below"
     if skipped:
-        head += "  ·  left out of the scores"
-    return head, lines
-
-
-def _scale_and_list(fig, assessment, y_scale_in, H, x0=0.06, scale_x=(0.30, 0.40)):
-    """Colour scale and list of the critical indicators under a score figure (y in inches from top)."""
-    cax = fig.add_axes([scale_x[0], 1 - (y_scale_in + 0.12) / H, scale_x[1], 0.11 / H])
-    grad = np.linspace(0, 100, 256)
-    cax.imshow([grad], aspect="auto", extent=(0, 100, 0, 1),
-               cmap=mcolors.ListedColormap([quality_color(v) for v in grad]))
-    cax.set_yticks([])
-    cax.set_xticks([0, 50, 75, 100])
-    cax.tick_params(labelsize=7, colors=INK2, length=0)
-    for side in cax.spines.values():
-        side.set_visible(False)
-    head, lines = _critical_lines(assessment)
-    y = 1 - (y_scale_in + 0.55) / H
-    fig.text(x0, y, head, fontsize=9.5, color=INK, weight="bold", va="top")
-    fig.text(x0, y - 0.27 / H, "\n".join(lines), fontsize=7.6, color=INK2, va="top", family="monospace",
-             linespacing=1.45)
+        head += "  ·  indicators left out of the scores"
+    return head, rows
 
 
 # ---------------------------------------------------------------------------------------
-# Score figure: the sensors on a schematic body, the trial on the right
+# Score figure: the sensors on a schematic body, the groups and the global score on the right
 # ---------------------------------------------------------------------------------------
 
 SENSOR_TITLES = {"HE": "Head", "LB": "Lower back", "LF": "Left foot", "RF": "Right foot"}
 SKIN = "#ebe8e3"
+# layout of the score figure, in inches: width, title band, main area, colour scale, list rows
+_W, _TOP, _MAIN, _SCALE, _ROW = 13.0, 0.75, 7.0, 0.8, 0.25
+# columns of the list (inches from the left): group, indicator, quality, reason, right margin
+_COLS = (0.45, 2.05, 4.75, 5.15, 12.6)
 
 
-def _pill(ax, x, y, w, h, text, q, fontsize=7.6):
+def _pill(ax, x, y, w, h, text, q, fontsize=9):
     ax.add_patch(FancyBboxPatch((x, y - h / 2), w, h, boxstyle="round,pad=0,rounding_size={}".format(h / 2),
                                 facecolor=quality_color(q), edgecolor="none", alpha=0.95 if q is not None else 0.5,
                                 zorder=4))
@@ -157,12 +137,12 @@ def _glyph(ax, x, y, theta, size=0.34):
         a = np.radians(base + theta)
         dx, dy = size * np.cos(a), size * np.sin(a)
         ax.annotate("", xy=(x + dx, y + dy), xytext=(x, y), zorder=6,
-                    arrowprops=dict(arrowstyle="-|>", color=color, lw=1.3, shrinkA=0, shrinkB=0, mutation_scale=8))
-        ax.text(x + 1.32 * dx, y + 1.32 * dy, name, ha="center", va="center", fontsize=7, color=color, zorder=6,
+                    arrowprops=dict(arrowstyle="-|>", color=color, lw=1.3, shrinkA=0, shrinkB=0, mutation_scale=9))
+        ax.text(x + 1.36 * dx, y + 1.36 * dy, name, ha="center", va="center", fontsize=8.5, color=color, zorder=6,
                 weight="bold")
     ax.plot(x, y, "o", ms=7, mfc="white", mec=INK, mew=1.1, zorder=6)
     ax.plot(x, y, "o", ms=2, color=INK, zorder=7)
-    ax.text(x + 0.17, y - 0.2, "Z", fontsize=6.5, color=INK2, zorder=6)
+    ax.text(x + 0.17, y - 0.22, "Z", fontsize=8, color=INK2, zorder=6)
 
 
 def _body(ax, cx, y0, k):
@@ -185,17 +165,17 @@ def _body(ax, cx, y0, k):
     return {"HE": P(0, 10.65), "LB": P(0, 7.0), "LF": P(-0.75, 0.3), "RF": P(0.75, 0.3)}
 
 
-def _sensor_card(ax, x, y, s, assessment, w=2.25, h=1.02):
+def _sensor_card(ax, x, y, s, assessment, w=3.2, h=1.22):
     sc = assessment.scores.per_sensor[s]
     present = s in assessment.aligned.acc
     ax.add_patch(FancyBboxPatch((x, y - h / 2), w, h, boxstyle="round,pad=0,rounding_size=0.12",
                                 facecolor="white", edgecolor="#dedad3", lw=1.0, zorder=3))
     ax.add_patch(FancyBboxPatch((x, y - h / 2), 0.07, h, boxstyle="square,pad=0", facecolor=SENSOR_COLORS[s],
                                 edgecolor="none", zorder=4))
-    ax.text(x + 0.18, y + h / 2 - 0.2, "{} ({})".format(SENSOR_TITLES[s], s), fontsize=9, weight="bold",
+    ax.text(x + 0.2, y + h / 2 - 0.24, "{} ({})".format(SENSOR_TITLES[s], s), fontsize=11.5, weight="bold",
             color=SENSOR_COLORS[s], va="center", zorder=5)
     if not present:
-        ax.text(x + 0.18, y - 0.12, "not provided", fontsize=8, color=MUTED, va="center", zorder=5)
+        ax.text(x + 0.2, y - 0.14, "not provided", fontsize=10, color=MUTED, va="center", zorder=5)
         return
     p = (assessment.placement or {}).get(s)
     # the placement is reported, not scored: neutral colours, not those of the quality
@@ -206,41 +186,87 @@ def _sensor_card(ax, x, y, s, assessment, w=2.25, h=1.02):
     else:
         status = "rotated {} in its plane, corrected".format({90: "+90°", 180: "180°", 270: "−90°"}[p.rotation])
         color = INK
-    ax.text(x + 0.18, y + h / 2 - 0.45, status, fontsize=7.4, color=color, va="center", zorder=5)
-    pw, gap = 0.62, 0.07
+    ax.text(x + 0.2, y + h / 2 - 0.55, status, fontsize=9.5, color=color, va="center", zorder=5)
+    pw, gap = 0.9, 0.07
     for k, (g, label) in enumerate((("raw", "raw"), ("sensor", "rest"), ("orientation", "orient."))):
-        _pill(ax, x + 0.18 + k * (pw + gap), y - h / 2 + 0.24, pw, 0.27, "{} {}".format(label, _fmt(sc[g])), sc[g],
-              fontsize=6.6)
+        _pill(ax, x + 0.2 + k * (pw + gap), y - h / 2 + 0.27, pw, 0.32, "{} {}".format(label, _fmt(sc[g])), sc[g])
+
+
+def _wrap(text, width_in, fontsize):
+    """Lines of ``text`` that fit in ``width_in`` inches at ``fontsize`` points (average glyph width)."""
+    import textwrap
+    return textwrap.wrap(str(text), max(20, int(width_in * 72 / (0.52 * fontsize)))) or [""]
+
+
+def _scale_and_list(fig, assessment, top_in, H, rows, head):
+    """Colour scale with the three classes, then the list of the indicators to look at, under the main
+    area of the score figure (``top_in``: inches from the top of the figure)."""
+    x0, x1 = 6.65, 12.55
+    cax = fig.add_axes([x0 / _W, 1 - (top_in + 0.42) / H, (x1 - x0) / _W, 0.13 / H])
+    grad = np.linspace(0, 100, 256)
+    cax.imshow([grad], aspect="auto", extent=(0, 100, 0, 1),
+               cmap=mcolors.ListedColormap([quality_color(v) for v in grad]))
+    cax.set_yticks([])
+    cax.set_xticks([0, 50, 75, 100])
+    cax.tick_params(labelsize=9, colors=INK2, length=0, pad=3)
+    for side in cax.spines.values():
+        side.set_visible(False)
+    for v, name in ((25, "critical"), (62.5, "acceptable"), (87.5, "good")):
+        cax.text(v, 1.6, name, ha="center", va="bottom", fontsize=9, color=INK2)
+    y = top_in + _SCALE + 0.1
+    fig.text(_COLS[0] / _W, 1 - y / H, head, fontsize=11.5, color=INK, weight="bold", va="top")
+    y += 0.42
+    for group, what, q, why in rows:
+        if why is None:                        # a message over the whole width (placement, "and more")
+            lines = _wrap(what, _COLS[4] - _COLS[1], 10)
+            fig.text(_COLS[0] / _W, 1 - y / H, group, fontsize=10, color=INK2, va="top")
+            for k, line in enumerate(lines):
+                fig.text(_COLS[1] / _W, 1 - (y + k * _ROW) / H, line, fontsize=10, color=INK, va="top")
+            y += _ROW * len(lines)
+            continue
+        lines = _wrap(why, _COLS[4] - _COLS[3], 10)
+        fig.text(_COLS[0] / _W, 1 - y / H, group, fontsize=10, color=INK2, va="top")
+        fig.text(_COLS[1] / _W, 1 - y / H, what, fontsize=10, color=INK, va="top", weight="bold")
+        value = q if isinstance(q, str) else _fmt(q)
+        fig.text((_COLS[3] - 0.15) / _W, 1 - y / H, value, fontsize=10, va="top", ha="right", weight="bold",
+                 color=MUTED if isinstance(q, str) else _LOW if q <= 50 else INK)
+        for k, line in enumerate(lines):
+            fig.text(_COLS[3] / _W, 1 - (y + k * _ROW) / H, line, fontsize=10, color=INK2, va="top")
+        y += _ROW * len(lines)
+
+
+def _list_height(rows):
+    n = 0
+    for group, what, q, why in rows:
+        n += len(_wrap(what, _COLS[4] - _COLS[1], 10)) if why is None else len(_wrap(why, _COLS[4] - _COLS[3], 10))
+    return n * _ROW
 
 
 @styled
 def score_figure(assessment, title=None):
-    """Score at a glance. Left: the four sensors on a schematic body seen from the back
-    (placement detected and corrected, scores of the raw data, of the rest and of the orientation of
-    each sensor). Centre: the three sensor-level groups, the global score and the three trial-level
-    groups (protocol, U-turn, segmentation)."""
+    """Score at a glance. Left: the four sensors on a schematic body seen from the back, each with
+    its card (placement detected and corrected, scores of its raw data, rest and orientation).
+    Right: the three sensor-level groups, the global score and the three trial-level groups
+    (protocol, U-turn, segmentation). Below: the colour scale and the indicators to look at."""
     sc = assessment.scores
-    head, lines = _critical_lines(assessment)
-    W, top, main, scale, gap, line = 15.5, 0.55, 7.2, 0.45, 0.42, 0.165
-    H = top + main + scale + gap + line * max(len(lines), 1) + 0.3
-    fig = plt.figure(figsize=(W, H), facecolor=BACKGROUND)
-    ax = fig.add_axes([0.0, 1 - (top + main) / H, 1.0, main / H])
-    ax.set_xlim(0, W)
-    ax.set_ylim(0, main)
+    head, rows = _critical_rows(assessment)
+    H = _TOP + _MAIN + _SCALE + 0.55 + _list_height(rows) + 0.3
+    fig = plt.figure(figsize=(_W, H), facecolor=BACKGROUND)
+    ax = fig.add_axes([0.0, 1 - (_TOP + _MAIN) / H, 1.0, _MAIN / H])
+    ax.set_xlim(0, _W)
+    ax.set_ylim(0, _MAIN)
     ax.set_aspect("equal")
     ax.axis("off")
-    fig.text(0.035, 1 - 0.3 / H, title or "Recording quality", fontsize=17, color=INK, weight="bold", va="top")
+    fig.text(0.45 / _W, 1 - 0.28 / H, title or "Recording quality", fontsize=18, color=INK, weight="bold", va="top")
 
-    # --- sensors on the body ------------------------------------------------------------------------
-    cx = 3.55
-    pos = _body(ax, cx, 0.35, 0.56)
-    ax.text(cx, main - 0.25, "Sensors", ha="center", fontsize=12, weight="bold", color=INK)
-    cards = {"HE": (cx + 1.25, 6.05), "LB": (cx - 3.45, 3.95), "LF": (cx - 3.45, 1.15), "RF": (cx + 1.25, 1.15)}
+    # --- sensors: body, discs and cards --------------------------------------------------------------
+    cx, card_x = 1.55, 3.0
+    pos = _body(ax, cx, 0.3, 0.52)
+    ax.text((0.38 + card_x + 3.2) / 2, _MAIN - 0.25, "Sensors", ha="center", fontsize=13, weight="bold", color=INK)
+    cards = {"HE": 5.85, "LB": 4.12, "LF": 2.39, "RF": 0.71}
     for s in SENSORS:
         x, y = pos[s]
-        card_x, card_y = cards[s]
-        anchor = (card_x, card_y) if card_x > cx else (card_x + 2.25, card_y)
-        ax.plot([x, anchor[0]], [y, anchor[1]], color=SENSOR_COLORS[s], lw=1.0, alpha=0.6, zorder=2)
+        ax.plot([x, card_x], [y, cards[s]], color=SENSOR_COLORS[s], lw=1.0, alpha=0.6, zorder=2)
         if s in assessment.aligned.acc:
             p = (assessment.placement or {}).get(s)
             # disc in the colour of the sensor, ring in the colour of its quality (the lowest of its
@@ -251,32 +277,28 @@ def score_figure(assessment, title=None):
             _glyph(ax, x, y, p.rotation if p is not None else 0)
         else:
             ax.add_patch(plt.Circle((x, y), 0.25, facecolor="white", edgecolor=MUTED, ls=(0, (1, 2)), zorder=2))
-        _sensor_card(ax, card_x, card_y, s, assessment)
+        _sensor_card(ax, card_x, cards[s], s, assessment)
 
-    # --- the six groups around the global score ----------------------------------------------------------
-    gx, gy, lx, tx = 10.9, 3.55, 8.35, 13.3
-    ys = (5.75, 3.55, 1.35)
+    # --- the six groups around the global score ------------------------------------------------------
+    gx, gy, lx, tx = 9.6, 3.5, 7.25, 11.95
+    ys = (5.6, 3.5, 1.4)
     ax.add_patch(plt.Circle((gx, gy), 1.38, color=HALO, zorder=0))
-    _progress_ring(ax, gx, gy, 1.05, sc.global_score, lw=19, fontsize=42)
+    _progress_ring(ax, gx, gy, 1.05, sc.global_score, lw=19, fontsize=44)
     from .scoring import quality_class
     klass = quality_class(sc.global_score, assessment.params["settings"])
-    if klass:
-        ax.text(gx, gy - 1.62, klass, ha="center", va="center", fontsize=10, color=INK2)
-    ax.text(lx, main - 0.25, "All sensors", ha="center", fontsize=12, weight="bold", color=INK)
-    ax.text(tx, main - 0.25, "Trial", ha="center", fontsize=12, weight="bold", color=INK)
+    ax.text(gx, gy - 1.65, klass or "not assessed", ha="center", va="center", fontsize=11.5, color=INK2)
+    ax.text(lx, _MAIN - 0.25, "All sensors", ha="center", fontsize=13, weight="bold", color=INK)
+    ax.text(tx, _MAIN - 0.25, "Trial", ha="center", fontsize=13, weight="bold", color=INK)
     for column, x0, side in (((("raw", "Raw data"), ("sensor", "Sensor at rest"), ("orientation", "Orientation")), lx, -1),
                              ((("protocol", "Protocol"), ("uturn", "U-turn"), ("segmentation", "Segmentation")), tx, 1)):
         for (g, label), y in zip(column, ys):
             ax.plot([gx + side * 1.42, x0 - side * 0.62], [gy, y], color=quality_color(sc.groups[g]), lw=2.5,
                     alpha=0.5, solid_capstyle="round", zorder=0)
             ax.add_patch(plt.Circle((x0, y), 0.66, color=BACKGROUND, zorder=0.5))
-            _progress_ring(ax, x0, y, 0.55, sc.groups[g], lw=8, fontsize=15)
-            if side > 0:
-                ax.text(x0 + 0.8, y, label, ha="left", va="center", fontsize=10.5, weight="bold", color=INK)
-            else:
-                ax.text(x0, y - 0.86, label, ha="center", va="center", fontsize=10.5, weight="bold", color=INK)
+            _progress_ring(ax, x0, y, 0.55, sc.groups[g], lw=8, fontsize=16)
+            ax.text(x0, y - 0.88, label, ha="center", va="center", fontsize=11.5, weight="bold", color=INK)
 
-    _scale_and_list(fig, assessment, top + main, H, x0=0.035, scale_x=(0.36, 0.28))
+    _scale_and_list(fig, assessment, _TOP + _MAIN, H, rows, head)
     return fig
 
 
@@ -295,9 +317,9 @@ def _chips(ax, items):
     """Row of rounded labels coloured by quality just above an axes: items = [(text, quality)]."""
     x = 0.0
     for text, q in items:
-        w = 4.35 * len(text) + 9.0                      # points
-        ax.annotate(text, xy=(0, 1), xycoords="axes fraction", xytext=(x + w / 2, 9), textcoords="offset points",
-                    ha="center", va="center", fontsize=7, weight="bold", annotation_clip=False,
+        w = 0.6 * 8.5 * len(text) + 10.0                # points
+        ax.annotate(text, xy=(0, 1), xycoords="axes fraction", xytext=(x + w / 2, 10), textcoords="offset points",
+                    ha="center", va="center", fontsize=8.5, weight="bold", annotation_clip=False,
                     color=INK if q is None or q > 50 else "white",
                     bbox=dict(boxstyle="round,pad=0.32,rounding_size=0.75", facecolor=quality_color(q),
                               edgecolor="none", alpha=0.9 if q is not None else 0.5))
@@ -306,24 +328,24 @@ def _chips(ax, items):
 
 def _panel(ax, group, title, score, chips, xlabel=None, ylabel=None):
     ax.set_facecolor("white")
-    ax.annotate(" {} ".format(_fmt(score)), xy=(0, 1), xycoords="axes fraction", xytext=(0, 26),
-                textcoords="offset points", fontsize=11, color=INK, weight="bold", va="bottom",
+    ax.annotate(" {} ".format(_fmt(score)), xy=(0, 1), xycoords="axes fraction", xytext=(0, 28),
+                textcoords="offset points", fontsize=12, color=INK, weight="bold", va="bottom",
                 annotation_clip=False, bbox=dict(boxstyle="round,pad=0.25", facecolor=quality_color(score),
                                                  edgecolor="none", alpha=0.9))
     ax.annotate("{}  ·  {}".format(GROUP_TITLES[group], title) if title else GROUP_TITLES[group], xy=(0, 1),
-                xycoords="axes fraction", xytext=(34, 26), textcoords="offset points", fontsize=10.5, color=INK,
+                xycoords="axes fraction", xytext=(38, 28), textcoords="offset points", fontsize=11.5, color=INK,
                 weight="bold", va="bottom", annotation_clip=False)
     _chips(ax, chips)
     for side in ("top", "right"):
         ax.spines[side].set_visible(False)
     for side in ("left", "bottom"):
         ax.spines[side].set_color(MUTED)
-    ax.tick_params(labelsize=7.5, colors=INK2)
+    ax.tick_params(labelsize=9, colors=INK2)
     ax.grid(True, color=GRID, linewidth=0.7)
     if xlabel:
-        ax.set_xlabel(xlabel, fontsize=8, color=INK2)
+        ax.set_xlabel(xlabel, fontsize=9.5, color=INK2)
     if ylabel:
-        ax.set_ylabel(ylabel, fontsize=8, color=INK2)
+        ax.set_ylabel(ylabel, fontsize=9.5, color=INK2)
 
 
 def _sensor_chips(a, group):
@@ -348,19 +370,19 @@ def construction_sheet(assessment):
     fig = plt.figure(figsize=(14, 17), facecolor=BACKGROUND)
     # as the score figure: the sensors on the left (raw data, rest, orientation), the trial on the
     # right (protocol, U-turn, segmentation)
-    outer = fig.add_gridspec(1, 2, wspace=0.17, left=0.07, right=0.97, top=0.905, bottom=0.035)
-    col_s = outer[0, 0].subgridspec(5, 1, hspace=0.5)
-    col_t = outer[0, 1].subgridspec(3, 1, height_ratios=[0.8, 1.1, 1.1], hspace=0.25)
+    outer = fig.add_gridspec(1, 2, wspace=0.17, left=0.095, right=0.97, top=0.895, bottom=0.035)
+    col_s = outer[0, 0].subgridspec(5, 1, hspace=0.62)
+    col_t = outer[0, 1].subgridspec(3, 1, height_ratios=[0.8, 1.1, 1.1], hspace=0.3)
     fig.text(0.035, 0.985, "Construction of the quality score", fontsize=17, color=INK, weight="bold", va="top")
-    for x, head in ((0.07, "Sensors"), (0.555, "Trial")):
-        fig.text(x, 0.945, head, fontsize=13, color=INK, weight="bold", va="center")
+    for x, head in ((0.035, "Sensors"), (0.555, "Trial")):
+        fig.text(x, 0.952, head, fontsize=13, color=INK, weight="bold", va="center")
 
     # A. data stream ------------------------------------------------------------------------
     ax = fig.add_subplot(col_s[0])
     for k, s in enumerate(SENSORS):
         y = len(SENSORS) - k
         if s not in al.stats:
-            ax.text(0, y, "  not provided", va="center", fontsize=8, color=MUTED)
+            ax.text(0, y, "  not provided", va="center", fontsize=9, color=MUTED)
             continue
         stats = al.stats[s]
         ax.plot([(stats.first - al.start) / freq, (stats.last - al.start) / freq], [y, y],
@@ -369,7 +391,7 @@ def construction_sheet(assessment):
             ax.plot([(first - al.start) / freq, (first + length - al.start) / freq], [y, y], color="black", lw=9,
                     solid_capstyle="butt", zorder=3)
         ax.annotate("{} lost".format(stats.n_missing), xy=((stats.last - al.start) / freq, y), xytext=(8, 0),
-                    textcoords="offset points", va="center", fontsize=7.5, color=INK2)
+                    textcoords="offset points", va="center", fontsize=8.5, color=INK2)
     ax.set_yticks(range(len(SENSORS), 0, -1), [SENSOR_NAMES[s] for s in SENSORS])
     ax.set_ylim(0.4, len(SENSORS) + 0.6)
     _panel(ax, "raw", "stream of each sensor (lost samples in black)", a.scores.groups["raw"],
@@ -381,10 +403,10 @@ def construction_sheet(assessment):
         if w is not None:
             ax.axvspan(w.start / freq, w.end / freq, color="#e6eaf0", zorder=0)
             ax.text((w.start + w.end) / 2 / freq, 0.93, "standing {:.2f} s".format(w.duration(freq)),
-                    transform=ax.get_xaxis_transform(), ha="center", fontsize=7.5, color=INK2)
+                    transform=ax.get_xaxis_transform(), ha="center", fontsize=8.5, color=INK2)
     ax.axvspan(st.active.start / freq, st.active.end / freq, color="#f6efe3", zorder=0)
     ax.text((st.active.start + st.active.end) / 2 / freq, 0.93, "walk", transform=ax.get_xaxis_transform(),
-            ha="center", fontsize=7.5, color=INK2)
+            ha="center", fontsize=8.5, color=INK2)
     ax.plot(t, np.clip(st.zeta, 1e-2, None), color=INK, lw=0.8)
     ax.axhline(1, color=INK2, lw=0.9, ls=":")
     ax.set_yscale("log")
@@ -402,10 +424,12 @@ def construction_sheet(assessment):
         x = np.arange(w.stop - w.start) / freq
         ax.plot(x, np.linalg.norm(al.acc[s][w], axis=1) - GRAVITY, color=SENSOR_COLORS[s], lw=1.1, label=s)
     ax.axhline(0, color=INK, lw=0.8, ls=":")
-    ax.legend(fontsize=7, frameon=False, ncol=4, loc="upper right")
-    where = "standing {} the walk".format(st.rest.label) if st.rest is not None else \
+    lo, hi = ax.get_ylim()
+    ax.set_ylim(lo, hi + 0.35 * (hi - lo))            # room for the legend above the curves
+    ax.legend(fontsize=8.5, frameon=False, ncol=4, loc="upper right")
+    where = "quietest second {} the walk".format(st.rest.label) if st.rest is not None else \
         "no usable standing period, not scored"
-    _panel(ax, "sensor", "|acceleration| − g on the quietest second ({})".format(where),
+    _panel(ax, "sensor", "|acceleration| − g, {}".format(where),
            a.scores.groups["sensor"], [("{} {}".format(s, _fmt(_ind(a, "still_acc", s).quality)), _ind(a, "still_acc", s).quality)
                                        for s in sensors], xlabel="time in the window (s)", ylabel="m/s²")
 
@@ -417,7 +441,7 @@ def construction_sheet(assessment):
         bias = np.degrees(np.linalg.norm(np.mean(al.gyr[s][w], axis=0)))
         ax.plot(x, np.degrees(np.cumsum(al.gyr[s][w], axis=0) / freq) @ np.ones(3) / np.sqrt(3), color=SENSOR_COLORS[s],
                 lw=1.1, label="{}  {:.2f}°/s".format(s, bias))
-    ax.legend(fontsize=7, frameon=False, ncol=2, loc="upper left")
+    ax.legend(fontsize=8.5, frameon=False, ncol=2, loc="upper left")
     chips = []
     for s in sensors:
         i = _ind(a, "gyro_bias", s)
@@ -441,7 +465,7 @@ def construction_sheet(assessment):
                     edgecolor=INK if expected else "none", linewidth=1.2 if expected else 0)
             if share[j] > 0.08:
                 ax.text(left + share[j] / 2, k, "{}{}".format("−" if g[j] < 0 else "+", axis), ha="center", va="center",
-                        fontsize=7.5, color=INK)
+                        fontsize=8.5, color=INK)
             left += share[j]
         o, stab = _ind(a, "orient_rest", s), _ind(a, "orient_stability", s)
         p = (a.placement or {}).get(s)
@@ -458,8 +482,8 @@ def construction_sheet(assessment):
         if p is not None and p.R_tilt is not None and \
                 p.tilt_corrected >= a.params["settings"].get("tilt_report_deg", 10.0):
             tilt += " · aligned {:.0f}°".format(p.tilt_corrected)   # alignment of the corrected file
-        ax.text(1.03, k, where, va="center", fontsize=7.5, color=color)
-        ax.text(1.03, k + 0.32, tilt, va="center", fontsize=6.8, color=INK2)
+        ax.text(1.03, k - 0.05, where, va="center", fontsize=8.5, color=color)
+        ax.text(1.03, k + 0.33, tilt, va="center", fontsize=7.8, color=INK2)
     ax.set_yticks(range(len(SENSORS)), [SENSOR_NAMES[s] for s in SENSORS])
     ax.invert_yaxis()
     ax.set_xlim(0, 1.42)
@@ -483,7 +507,7 @@ def construction_sheet(assessment):
                 ax.barh(k, share[j], left=left, color=AXIS_COLORS[axis], height=0.55,
                         edgecolor=INK if axis in good else "none", linewidth=1.2 if axis in good else 0)
                 if share[j] > 0.08:
-                    ax.text(left + share[j] / 2, k, axis, ha="center", va="center", fontsize=7.5, color=INK)
+                    ax.text(left + share[j] / 2, k, axis, ha="center", va="center", fontsize=8.5, color=INK)
                 left += share[j]
             labels.append(name)
             k += 1
@@ -550,7 +574,7 @@ def draw_uturn(ax, assessment, lang="en"):
         ax.axvline(b / freq, color=INK, lw=0.8)
     ax.axhline(0, color=INK2, lw=0.6, ls=":")
     ax.axhline(180, color=INK2, lw=0.6, ls=":")
-    ax.legend(fontsize=7, frameon=False, loc="lower right")
+    ax.legend(fontsize=8.5, frameon=False, loc="lower right")
 
 
 def draw_gait_events(ax, assessment, lang="en"):
@@ -563,7 +587,7 @@ def draw_gait_events(ax, assessment, lang="en"):
         gy = np.degrees(al.gyr[s][:, 1])
         scale = np.percentile(np.abs(gy), 99) or 1.0
         ax.plot(t, gy / scale / 2.2 + offset[foot], color=SENSOR_COLORS[s], lw=0.9)
-        ax.text(-0.01, offset[foot], s, transform=ax.get_yaxis_transform(), ha="right", va="center", fontsize=8,
+        ax.text(-0.01, offset[foot], s, transform=ax.get_yaxis_transform(), ha="right", va="center", fontsize=9.5,
                 color=SENSOR_COLORS[s], weight="bold")
         if ev is not None:
             for r in ev[ev.Foot == foot].itertuples():

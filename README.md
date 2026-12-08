@@ -57,7 +57,7 @@ example.
 | `input_1` | raw file of the lower-back sensor | yes |
 | `input_2` | raw file of the left foot sensor | yes |
 | `input_3` | raw file of the right foot sensor | yes |
-| `input_4` | segmentation file (JSON) | yes |
+| `input_4` | segmentation file (JSON) | no (without it, the U-turn and gait-event indicators are not computable) |
 
 **Raw files**: text tables (tab, space or comma separated) with the columns `PacketCounter`,
 `Acc_X`, `Acc_Y`, `Acc_Z`, `Gyr_X`, `Gyr_Y`, `Gyr_Z` (other columns are ignored, header lines
@@ -144,7 +144,7 @@ Scientific Data, 2025), with the segmentation given by the two IPOL demos:
 |---|---|---|
 | `1_healthy_good` | HS_58_2, healthy subject (XSens) | 87, good |
 | `2_patient_good` | PD_20_1, Parkinson's disease (TechnoConcept) | 90, good |
-| `3_healthy_acceptable` | HS_43_5, healthy subject (XSens) | 72, acceptable: head turning less than the trunk (U-turn 72), no standing period after the walk (protocol 75) |
+| `3_healthy_acceptable` | HS_17_4, healthy subject (XSens) | 60, acceptable: the left-foot sensor moved by 12° between the two standing periods (orientation 60) |
 | `4_healthy_critical` | HS_48_4, healthy subject (TechnoConcept) | 28, critical: 1.1 s of standing before the walk and none after (protocol 28); gait events normal |
 
 The notebook `example_datasets/step_by_step.ipynb` follows the article on the first example: the
